@@ -209,6 +209,8 @@ export interface NearbyRestaurantCard {
   avgPrepTimeMinutes?: number;
   ratingAvg?: number;
   ratingCount?: number;
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
 export interface CustomerDeliveryAddress {

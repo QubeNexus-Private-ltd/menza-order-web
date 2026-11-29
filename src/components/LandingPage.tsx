@@ -17,13 +17,11 @@ import {
   Link2,
   MapPin,
   Search,
-  LocateFixed,
   Star,
   Store,
   X,
   Loader2,
-  Map as MapIcon,
-  PowerOff,
+  RefreshCw,
 } from 'lucide-react';
 import * as api from '../services/api';
 import { NearbyRestaurantCard } from '../types';
@@ -207,6 +205,7 @@ export default function LandingPage({
   const [serviceFilter, setServiceFilter] = useState<ServiceFilter>('all');
   const [nearbyList, setNearbyList] = useState<NearbyRestaurantCard[]>([]);
   const [loadingNearby, setLoadingNearby] = useState(true);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [recentRestaurants, setRecentRestaurants] = useState<any[]>(() => api.getRecentRestaurants());
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
@@ -322,6 +321,11 @@ export default function LandingPage({
     setGpsStatusMsg('');
   }, []);
 
+  const handleRefreshDiscovery = useCallback(() => {
+    setRecentRestaurants(api.getRecentRestaurants());
+    setRefreshTick((prev) => prev + 1);
+  }, []);
+
   // Fetch nearby restaurants whenever filters or location change
   useEffect(() => {
     let active = true;
@@ -351,7 +355,7 @@ export default function LandingPage({
     return () => {
       active = false;
     };
-  }, [coords?.lat, coords?.lng, dietaryFilter, serviceFilter, debouncedQuery]);
+  }, [coords?.lat, coords?.lng, dietaryFilter, serviceFilter, debouncedQuery, refreshTick]);
 
   const handleOpenRestaurant = async (encRestId: string) => {
     if (!encRestId) return;
@@ -661,123 +665,6 @@ export default function LandingPage({
           </div>
         </section>
 
-        {/* Search & Dietary / Service Discovery Toolbar */}
-        <section className="bg-white rounded-2xl border border-[#EAE5DC] p-3.5 sm:p-4 shadow-xs flex flex-col gap-3">
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1 flex items-center min-w-0">
-              <Search className="w-4 h-4 text-slate-400 absolute left-4 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search restaurants, cuisines, or city..."
-                className="w-full h-12 pl-11 pr-10 rounded-xl bg-[#FAF7F2] border border-[#E4E0D8] text-sm text-[#18181B] placeholder:text-slate-400 focus:border-[#D33401] focus:bg-white transition-colors outline-none"
-              />
-              {searchQuery.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Clear search"
-                  className="absolute right-3 p-1.5 rounded-full hover:bg-zinc-200/70 text-slate-500 cursor-pointer transition-colors"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowMapSearch((prev) => !prev)}
-              aria-expanded={showMapSearch}
-              className={`h-12 px-3.5 sm:px-4 rounded-xl border text-xs sm:text-sm font-extrabold flex items-center gap-2 shrink-0 cursor-pointer transition-all ${
-                showMapSearch
-                  ? 'bg-[#18181B] text-white border-[#18181B] shadow-xs'
-                  : 'bg-[#FFF1EC] hover:bg-[#FFE4DA] text-[#D33401] border-[#FFD8CB]'
-              }`}
-            >
-              <MapIcon className="w-4 h-4 shrink-0" />
-              <span className="hidden sm:inline">{showMapSearch ? 'Hide Map' : 'Search Map'}</span>
-              <span className="sm:hidden">{showMapSearch ? 'Hide' : 'Map'}</span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar">
-            {/* Dietary Chips */}
-            {(
-              [
-                { id: 'all', label: 'All Food' },
-                { id: 'veg', label: 'Pure Veg' },
-                { id: 'nonveg', label: 'Non-Veg' },
-              ] as { id: DietaryFilter; label: string }[]
-            ).map((f) => {
-              const active = dietaryFilter === f.id;
-              return (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setDietaryFilter(f.id)}
-                  className={`h-9 px-3.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
-                    active
-                      ? f.id === 'veg'
-                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
-                        : f.id === 'nonveg'
-                        ? 'bg-red-600 text-white border-red-600 shadow-2xs'
-                        : 'bg-[#18181B] text-white border-[#18181B] shadow-2xs'
-                      : 'bg-[#FAF7F2] text-zinc-700 border-[#E4E0D8] hover:bg-zinc-100'
-                  }`}
-                >
-                  {f.id === 'veg' && (
-                    <span className={`w-2.5 h-2.5 rounded-[3px] border flex items-center justify-center ${active ? 'border-white' : 'border-emerald-600'}`}>
-                      <span className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-white' : 'bg-emerald-600'}`} />
-                    </span>
-                  )}
-                  {f.id === 'nonveg' && (
-                    <span className={`w-2.5 h-2.5 rounded-[3px] border flex items-center justify-center ${active ? 'border-white' : 'border-red-600'}`}>
-                      <span className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-white' : 'bg-red-600'}`} />
-                    </span>
-                  )}
-                  <span>{f.label}</span>
-                </button>
-              );
-            })}
-
-            <span className="h-5 w-px bg-[#E4E0D8] shrink-0 mx-1" />
-
-            {/* Service Mode Chips */}
-            <button
-              type="button"
-              onClick={() => setServiceFilter(serviceFilter === 'delivery' ? 'all' : 'delivery')}
-              className={`h-9 px-3.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
-                serviceFilter === 'delivery'
-                  ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
-                  : 'bg-[#FAF7F2] text-zinc-700 border-[#E4E0D8] hover:bg-zinc-100'
-              }`}
-            >
-              <Bike className="w-3.5 h-3.5" />
-              <span>Delivery</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setServiceFilter(serviceFilter === 'dinein' ? 'all' : 'dinein')}
-              className={`h-9 px-3.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
-                serviceFilter === 'dinein'
-                  ? 'bg-[#D33401] text-white border-[#D33401] shadow-2xs'
-                  : 'bg-[#FAF7F2] text-zinc-700 border-[#E4E0D8] hover:bg-zinc-100'
-              }`}
-            >
-              <Utensils className="w-3.5 h-3.5" />
-              <span>Dine-In</span>
-            </button>
-          </div>
-
-          {gpsStatusMsg && (
-            <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2">
-              {gpsStatusMsg}
-            </p>
-          )}
-        </section>
-
         {/* Recently Visited Strip */}
         {recentRestaurants.length > 0 && (
           <section className="flex flex-col gap-3">
@@ -826,21 +713,7 @@ export default function LandingPage({
           </section>
         )}
 
-        {/* Interactive Map Search Panel */}
-        {showMapSearch && (
-          <ExploreMapSearch
-            coords={coords}
-            detectingGps={detectingGps}
-            restaurantCount={nearbyList.length}
-            loadingRestaurants={loadingNearby}
-            onSelectMapLocation={handleSelectMapLocation}
-            onDetectGps={handleDetectLocation}
-            onDisconnectGps={handleDisconnectGps}
-            onClose={() => setShowMapSearch(false)}
-          />
-        )}
-
-        {/* Nearby & Featured Restaurants Grid */}
+        {/* Explore / Nearby Restaurants Section (Search, Filters, User-to-Restaurant Map, & Grid) */}
         <section className="flex flex-col gap-4">
           <div className="flex flex-wrap items-end justify-between gap-3 px-0.5">
             <div>
@@ -856,46 +729,158 @@ export default function LandingPage({
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
                 {coords
-                  ? `Showing results near ${coords.label} · Click Turn Off GPS to view all restaurants`
-                  : 'Tap Use GPS or Search on Map to sort by distance & delivery availability'}
+                  ? `Showing results near ${coords.label} · Use GPS toggle in top bar to reset`
+                  : 'Tap Detect GPS in top bar or the map icon to see nearby restaurants'}
               </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+          </div>
+
+          {/* Search & Dietary / Service Filters inside Explore Restaurants */}
+          <div className="bg-white rounded-2xl border border-[#EAE5DC] p-3.5 sm:p-4 shadow-xs flex flex-col gap-3">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setShowMapSearch((prev) => !prev)}
-                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-extrabold cursor-pointer shadow-2xs transition-colors ${
+                aria-expanded={showMapSearch}
+                aria-label={showMapSearch ? 'Hide map' : 'Open user to restaurant map'}
+                title={showMapSearch ? 'Hide map' : 'See your location & restaurants on Google Maps'}
+                className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer shadow-2xs transition-all ${
                   showMapSearch
-                    ? 'bg-[#18181B] text-white border-[#18181B]'
-                    : 'bg-white hover:bg-zinc-50 text-zinc-800 border-[#EAE5DC]'
+                    ? 'bg-[#18181B] border-[#18181B] ring-2 ring-[#D33401]/25'
+                    : 'bg-[#FAF7F2] hover:bg-[#FFF8F5] border-[#E4E0D8] hover:border-[#D33401]/40'
                 }`}
               >
-                <MapIcon className="w-3.5 h-3.5" />
-                <span>{showMapSearch ? 'Hide Map' : 'Search on Map'}</span>
+                {/* Google Maps pin logo only */}
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                  <path d="M12 2C7.58 2 4 5.58 4 10c0 5.5 6.8 11.4 7.7 12.16a.48.48 0 00.6 0C13.2 21.4 20 15.5 20 10c0-4.42-3.58-8-8-8z" fill="#EA4335"/>
+                  <path d="M12 2c-2.4 0-4.55 1.06-6.02 2.74L12 10V2z" fill="#4285F4"/>
+                  <path d="M5.98 4.74A7.96 7.96 0 004 10c0 1.94.82 3.92 2.13 5.74L12 10 5.98 4.74z" fill="#FBBC04"/>
+                  <path d="M6.13 15.74C7.9 18.2 10.45 20.66 11.7 22.16a.48.48 0 00.6 0c1.05-.9 3.1-2.8 4.87-4.96L12 10l-5.87 5.74z" fill="#34A853"/>
+                  <circle cx="12" cy="10" r="3.2" fill="#FFFFFF"/>
+                </svg>
               </button>
 
-              {coords ? (
-                <button
-                  type="button"
-                  onClick={handleDisconnectGps}
-                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 text-xs font-extrabold cursor-pointer transition-colors"
-                >
-                  <PowerOff className="w-3.5 h-3.5" />
-                  <span>Turn Off GPS</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleDetectLocation}
-                  disabled={detectingGps}
-                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-xs font-extrabold cursor-pointer shadow-xs transition-colors"
-                >
-                  <LocateFixed className="w-3.5 h-3.5" />
-                  <span>Use GPS</span>
-                </button>
-              )}
+              <div className="relative flex-1 flex items-center min-w-0">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search restaurants, cuisines, or city..."
+                  className="w-full h-11 pl-10 pr-9 rounded-xl bg-[#FAF7F2] border border-[#E4E0D8] text-sm text-[#18181B] placeholder:text-slate-400 focus:border-[#D33401] focus:bg-white transition-colors outline-none"
+                />
+                {searchQuery.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="absolute right-2.5 p-1.5 rounded-full hover:bg-zinc-200/70 text-slate-500 cursor-pointer transition-colors"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleRefreshDiscovery}
+                disabled={loadingNearby}
+                aria-label="Refresh restaurants"
+                title="Refresh restaurants"
+                className="w-11 h-11 rounded-xl bg-[#FAF7F2] hover:bg-zinc-100 border border-[#E4E0D8] text-zinc-700 flex items-center justify-center shrink-0 cursor-pointer transition-colors disabled:opacity-60"
+              >
+                <RefreshCw className={`w-4 h-4 ${loadingNearby ? 'animate-spin text-[#D33401]' : ''}`} />
+              </button>
             </div>
+
+            <div className="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar">
+              {/* Dietary Chips */}
+              {(
+                [
+                  { id: 'all', label: 'All Food' },
+                  { id: 'veg', label: 'Pure Veg' },
+                  { id: 'nonveg', label: 'Non-Veg' },
+                ] as { id: DietaryFilter; label: string }[]
+              ).map((f) => {
+                const active = dietaryFilter === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setDietaryFilter(f.id)}
+                    className={`h-9 px-3.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
+                      active
+                        ? f.id === 'veg'
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                          : f.id === 'nonveg'
+                          ? 'bg-red-600 text-white border-red-600 shadow-2xs'
+                          : 'bg-[#18181B] text-white border-[#18181B] shadow-2xs'
+                        : 'bg-[#FAF7F2] text-zinc-700 border-[#E4E0D8] hover:bg-zinc-100'
+                    }`}
+                  >
+                    {f.id === 'veg' && (
+                      <span className={`w-2.5 h-2.5 rounded-[3px] border flex items-center justify-center ${active ? 'border-white' : 'border-emerald-600'}`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-white' : 'bg-emerald-600'}`} />
+                      </span>
+                    )}
+                    {f.id === 'nonveg' && (
+                      <span className={`w-2.5 h-2.5 rounded-[3px] border flex items-center justify-center ${active ? 'border-white' : 'border-red-600'}`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-white' : 'bg-red-600'}`} />
+                      </span>
+                    )}
+                    <span>{f.label}</span>
+                  </button>
+                );
+              })}
+
+              <span className="h-5 w-px bg-[#E4E0D8] shrink-0 mx-1" />
+
+              {/* Service Mode Chips */}
+              <button
+                type="button"
+                onClick={() => setServiceFilter(serviceFilter === 'delivery' ? 'all' : 'delivery')}
+                className={`h-9 px-3.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
+                  serviceFilter === 'delivery'
+                    ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                    : 'bg-[#FAF7F2] text-zinc-700 border-[#E4E0D8] hover:bg-zinc-100'
+                }`}
+              >
+                <Bike className="w-3.5 h-3.5" />
+                <span>Delivery</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setServiceFilter(serviceFilter === 'dinein' ? 'all' : 'dinein')}
+                className={`h-9 px-3.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
+                  serviceFilter === 'dinein'
+                    ? 'bg-[#D33401] text-white border-[#D33401] shadow-2xs'
+                    : 'bg-[#FAF7F2] text-zinc-700 border-[#E4E0D8] hover:bg-zinc-100'
+                }`}
+              >
+                <Utensils className="w-3.5 h-3.5" />
+                <span>Dine-In</span>
+              </button>
+            </div>
+
+            {gpsStatusMsg && (
+              <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2">
+                {gpsStatusMsg}
+              </p>
+            )}
           </div>
+
+          {/* Interactive User-to-Restaurant Map Panel */}
+          {showMapSearch && (
+            <ExploreMapSearch
+              coords={coords}
+              restaurants={nearbyList}
+              loadingRestaurants={loadingNearby}
+              onSelectMapLocation={handleSelectMapLocation}
+              onSelectRestaurant={handleOpenRestaurant}
+              onClose={() => setShowMapSearch(false)}
+            />
+          )}
 
           {loadingNearby ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
