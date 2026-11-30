@@ -100,6 +100,16 @@ export const ENV = {
   APP_NAME: readEnv('VITE_APP_NAME', 'MenzaOrder'),
 
   /**
+   * Google Maps JavaScript API Key (v=weekly / Places New / Advanced Markers)
+   */
+  GOOGLE_MAPS_API_KEY: readEnv('VITE_GOOGLE_MAPS_API_KEY', ''),
+
+  /**
+   * Google Maps Cloud Map ID (required for AdvancedMarkerElement; defaults to DEMO_MAP_ID)
+   */
+  GOOGLE_MAPS_MAP_ID: readEnv('VITE_GOOGLE_MAPS_MAP_ID', 'DEMO_MAP_ID'),
+
+  /**
    * Vite Runtime Mode ('development' | 'production')
    */
   MODE: typeof import.meta !== 'undefined' && import.meta.env?.MODE ? import.meta.env.MODE : 'production',
