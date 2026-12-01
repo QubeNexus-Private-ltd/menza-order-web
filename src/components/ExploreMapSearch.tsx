@@ -10,10 +10,12 @@ import {
   Layers,
   Maximize2,
   MapPin,
+  Search,
 } from 'lucide-react';
 import ENV from '../config/env';
 import * as api from '../services/api';
 import { NearbyRestaurantCard } from '../types';
+import { usePlaceSearch } from '../hooks/usePlaceSearch';
 import {
   buildRestaurantPinHtml,
   buildUserPinHtml,
@@ -167,6 +169,7 @@ export default function ExploreMapSearch({
   const [resolvingPins, setResolvingPins] = useState(false);
   const [selectedRestId, setSelectedRestId] = useState<string | null>(null);
   const [drivingRoute, setDrivingRoute] = useState<DrivingRouteResult | null>(null);
+  const placeSearch = usePlaceSearch(googleBundleRef.current);
 
   useEffect(() => {
     selectCallbackRef.current = onSelectMapLocation;
@@ -950,6 +953,62 @@ export default function ExploreMapSearch({
 
   return (
     <div className="bg-white rounded-3xl border border-[#EAE5DC] shadow-md overflow-hidden relative">
+      {/* Place Search Bar above Explore Map */}
+      <div className="px-4 py-2.5 bg-white border-b border-[#EAE5DC] relative z-[460]">
+        <div className="relative flex items-center">
+          <Search className="w-4 h-4 text-[#747878] absolute left-3 pointer-events-none" />
+          <input
+            type="text"
+            value={placeSearch.query}
+            onChange={(e) => placeSearch.setQuery(e.target.value)}
+            placeholder="Search area, neighborhood, landmark, or pincode to explore restaurants..."
+            className="w-full rounded-xl border border-[#E0DDD8] bg-[#FAF7F2] pl-9 pr-9 py-2 text-base sm:text-xs font-semibold text-[#18181B] placeholder:text-[#747878] focus:border-[#D33401] focus:bg-white focus:outline-none"
+          />
+          {placeSearch.searching ? (
+            <Loader2 className="w-4 h-4 text-[#D33401] animate-spin absolute right-3" />
+          ) : placeSearch.query ? (
+            <button
+              type="button"
+              onClick={placeSearch.clear}
+              aria-label="Clear location search"
+              className="absolute right-2.5 p-1 text-[#747878] hover:text-[#18181B]"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          ) : null}
+        </div>
+
+        {placeSearch.results.length > 0 && (
+          <div className="mt-1.5 max-h-48 overflow-y-auto rounded-xl border border-[#E0DDD8] bg-white shadow-xl divide-y divide-[#F2EEE8]">
+            {placeSearch.results.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={async () => {
+                  const resolved = await placeSearch.pickResult(item);
+                  if (resolved) {
+                    selectCallbackRef.current({
+                      lat: resolved.lat,
+                      lng: resolved.lng,
+                      label: resolved.label,
+                      city: resolved.city,
+                    });
+                    placeSearch.clear();
+                  }
+                }}
+                className="w-full text-left px-3 py-2 hover:bg-[#FFF3EE] flex items-start gap-2.5 transition-colors"
+              >
+                <MapPin className="w-4 h-4 text-[#D33401] shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[#18181B] truncate">{item.shortLabel}</div>
+                  <div className="text-[11px] text-[#747878] truncate">{item.displayName}</div>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Full-Bleed Map Viewport */}
       <div className="relative z-0 isolate w-full h-[380px] sm:h-[440px] bg-[#ECE8E1]">
         {engineReady === 'loading' && (

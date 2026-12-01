@@ -4,7 +4,10 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "sync-shared": "node scripts/sync-shared.mjs",
+    "predev": "node scripts/sync-shared.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/sync-shared.mjs",
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview"
@@ -21,7 +24,8 @@
     "qrcode.react": "^4.2.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-native-web": "^0.19.13"
+    "react-native-web": "^0.19.13",
+    "react-router-dom": "^7.18.7"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.13",

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   QrCode,
   Utensils,
@@ -10,9 +10,7 @@ import {
   ShieldCheck,
   Tag,
   ChevronRight,
-  Sparkles,
   ArrowRight,
-  Receipt,
   ClipboardPaste,
   Link2,
   MapPin,
@@ -22,6 +20,11 @@ import {
   X,
   Loader2,
   RefreshCw,
+  Map as MapIcon,
+  LayoutGrid,
+  Award,
+  Zap,
+  Sparkles,
 } from 'lucide-react';
 import * as api from '../services/api';
 import { NearbyRestaurantCard } from '../types';
@@ -37,11 +40,27 @@ export interface LandingPageProps {
   onExploreDelivery?: () => void;
   onOpenLinkOrCode?: (rawInput: string) => boolean | Promise<boolean>;
   onSelectRestaurant?: (encryptedRestaurantId: string) => void | Promise<void>;
+  hideTopHeader?: boolean;
+  initialMode?: OrderModeKey;
+  onModeChange?: (mode: OrderModeKey) => void;
+  externalCoords?: { lat: number; lng: number; label: string } | null;
 }
+
+const CUISINE_COLLECTIONS = [
+  { label: 'Biryani', query: 'biryani', image: '/images/cuisines/biryani.jpg' },
+  { label: 'Pizza', query: 'pizza', image: '/images/cuisines/pizza.jpg' },
+  { label: 'South Indian', query: 'dosa', image: '/images/cuisines/south-indian.jpg' },
+  { label: 'North Indian', query: 'paneer', image: '/images/cuisines/north-indian.jpg' },
+  { label: 'Burgers', query: 'burger', image: '/images/cuisines/burgers.jpg' },
+  { label: 'Cafe & Brews', query: 'cafe', image: '/images/cuisines/cafe.jpg' },
+  { label: 'Chinese', query: 'noodles', image: '/images/cuisines/chinese.jpg' },
+  { label: 'Desserts', query: 'dessert', image: '/images/cuisines/desserts.jpg' },
+] as const;
 
 type OrderModeKey = 'dinein' | 'delivery' | 'takeaway';
 type DietaryFilter = 'all' | 'veg' | 'nonveg';
 type ServiceFilter = 'all' | 'delivery' | 'dinein';
+type SortOption = 'recommended' | 'nearest' | 'rating' | 'fastest';
 
 const TEMPORARY_RESTAURANT_PHOTOS = [
   '/images/restaurants/restaurant-indian-veg.jpg',
@@ -100,56 +119,55 @@ const MODE_CONFIG: Record<
   OrderModeKey,
   {
     label: string;
-    badge: string;
-    title: string;
+    tabSub: string;
+    leadText: string;
+    serifAccent: string;
     hint: string;
     accentHex: string;
-    panelBgClass: string;
-    badgeTextClass: string;
     ctaLabel: string;
   }
 > = {
   dinein: {
     label: 'Dine-In',
-    badge: 'AT YOUR TABLE',
-    title: 'Scan your table QR',
-    hint: 'Browse the live menu, customize spice levels, call your waiter & pay directly from your seat.',
+    tabSub: 'Table QR',
+    leadText: 'Order from your table,',
+    serifAccent: 'at menu prices.',
+    hint: 'Scan your table QR to browse the live kitchen menu, customize every dish, summon staff & settle right from your seat.',
     accentHex: '#D33401',
-    panelBgClass: 'bg-[#FFF3EE] border border-[#FFDCD0]',
-    badgeTextClass: 'text-[#D33401]',
     ctaLabel: 'Scan Table QR Code',
   },
   delivery: {
     label: 'Delivery',
-    badge: 'DIRECT SELF-DELIVERY',
-    title: 'Order at true menu prices',
-    hint: 'Explore nearby restaurants below or paste a shared Menza link — zero 30% app markups.',
+    tabSub: 'Direct',
+    leadText: 'Fresh from local kitchens,',
+    serifAccent: 'zero markups.',
+    hint: 'Order directly from neighborhood restaurants with transparent store-set delivery fees and real-time prep tracking.',
     accentHex: '#2563EB',
-    panelBgClass: 'bg-blue-50/90 border border-blue-100',
-    badgeTextClass: 'text-blue-600',
-    ctaLabel: 'Scan Restaurant QR',
+    ctaLabel: 'Explore Delivery Kitchens',
   },
   takeaway: {
     label: 'Takeaway',
-    badge: 'SKIP THE COUNTER LINE',
-    title: 'Pre-order & pick up hot',
-    hint: 'Open the restaurant menu via QR or shared link, place your order ahead, and collect fresh from the counter.',
+    tabSub: 'Pickup',
+    leadText: 'Order ahead online,',
+    serifAccent: 'pick up hot.',
+    hint: 'Skip the billing counter line — customize your order now and collect straight from the pickup counter when ready.',
     accentHex: '#059669',
-    panelBgClass: 'bg-emerald-50/90 border border-emerald-100',
-    badgeTextClass: 'text-emerald-600',
-    ctaLabel: 'Scan Counter QR',
+    ctaLabel: 'Browse Pickup Outlets',
   },
 };
 
-function DietaryBadge({ dietaryType }: { dietaryType?: string | null }) {
+function DietaryIndicator({ dietaryType }: { dietaryType?: string | null }) {
   const lower = String(dietaryType || '').toLowerCase();
   const isPureVeg = lower === 'veg' || lower === 'pureveg' || lower === 'pure veg';
   const isNonVeg = lower === 'nonveg' || lower === 'non-veg' || lower === 'non veg';
 
   if (isPureVeg) {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-[10px] font-extrabold text-emerald-700 shrink-0">
-        <span className="w-2.5 h-2.5 rounded-[3px] border border-emerald-600 flex items-center justify-center">
+      <span
+        title="Pure Veg Kitchen"
+        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50/90 border border-emerald-200/80 text-[10px] font-extrabold text-emerald-700 shrink-0"
+      >
+        <span className="w-2.5 h-2.5 rounded-[3px] border-[1.5px] border-emerald-600 flex items-center justify-center">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
         </span>
         Pure Veg
@@ -159,8 +177,11 @@ function DietaryBadge({ dietaryType }: { dietaryType?: string | null }) {
 
   if (isNonVeg) {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-50 border border-red-200 text-[10px] font-extrabold text-red-700 shrink-0">
-        <span className="w-2.5 h-2.5 rounded-[3px] border border-red-600 flex items-center justify-center">
+      <span
+        title="Non-Veg Kitchen"
+        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-50/90 border border-red-200/80 text-[10px] font-extrabold text-red-700 shrink-0"
+      >
+        <span className="w-2.5 h-2.5 rounded-[3px] border-[1.5px] border-red-600 flex items-center justify-center">
           <span className="w-1.5 h-1.5 rounded-full bg-red-600" />
         </span>
         Non-Veg
@@ -169,8 +190,12 @@ function DietaryBadge({ dietaryType }: { dietaryType?: string | null }) {
   }
 
   return (
-    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-800 shrink-0">
-      Veg &amp; Non-Veg
+    <span
+      title="Serves Veg & Non-Veg"
+      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-stone-100 border border-stone-200/80 text-[10px] font-bold text-stone-600 shrink-0"
+    >
+      <span className="w-2 h-2 rounded-full bg-emerald-600" />
+      <span className="w-2 h-2 rounded-full bg-red-500" />
     </span>
   );
 }
@@ -182,14 +207,20 @@ export default function LandingPage({
   onTrackOrder,
   onOpenLinkOrCode,
   onSelectRestaurant,
+  hideTopHeader = false,
+  initialMode = 'dinein',
+  onModeChange,
+  externalCoords,
 }: LandingPageProps) {
-  const [selectedMode, setSelectedMode] = useState<OrderModeKey>('dinein');
+  const [selectedMode, setSelectedMode] = useState<OrderModeKey>(initialMode);
   const [linkInput, setLinkInput] = useState('');
   const [linkError, setLinkError] = useState('');
   const [submittingLink, setSubmittingLink] = useState(false);
+  const [showLinkBox, setShowLinkBox] = useState(false);
 
   // Discovery, GPS & Filter state
   const [coords, setCoords] = useState<{ lat: number; lng: number; label: string } | null>(() => {
+    if (externalCoords) return externalCoords;
     if (typeof localStorage !== 'undefined' && localStorage.getItem(GPS_DISCONNECTED_KEY) === 'true') {
       return null;
     }
@@ -202,19 +233,51 @@ export default function LandingPage({
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [dietaryFilter, setDietaryFilter] = useState<DietaryFilter>('all');
-  const [serviceFilter, setServiceFilter] = useState<ServiceFilter>('all');
+  const [serviceFilter, setServiceFilter] = useState<ServiceFilter>(
+    initialMode === 'delivery' ? 'delivery' : initialMode === 'dinein' ? 'dinein' : 'all'
+  );
+  // Client-side smart quality filters + sorting
+  const [onlyTopRated, setOnlyTopRated] = useState(false);
+  const [onlyFreeDelivery, setOnlyFreeDelivery] = useState(false);
+  const [onlyFastPrep, setOnlyFastPrep] = useState(false);
+  const [sortBy, setSortBy] = useState<SortOption>('recommended');
+
   const [nearbyList, setNearbyList] = useState<NearbyRestaurantCard[]>([]);
+  const [nearbyError, setNearbyError] = useState(false);
   const [loadingNearby, setLoadingNearby] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
   const [recentRestaurants, setRecentRestaurants] = useState<any[]>(() => api.getRecentRestaurants());
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (externalCoords !== undefined) {
+      setCoords(externalCoords);
+    }
+  }, [externalCoords?.lat, externalCoords?.lng, externalCoords?.label]);
+
+  const handleSelectOrderMode = (nextMode: OrderModeKey) => {
+    setSelectedMode(nextMode);
+    if (nextMode === 'delivery') setServiceFilter('delivery');
+    else if (nextMode === 'dinein') setServiceFilter('dinein');
+    else setServiceFilter('all');
+    if (onModeChange) onModeChange(nextMode);
+  };
+
+  const handleModeCtaClick = () => {
+    if (selectedMode === 'dinein') {
+      onOpenScanner();
+      return;
+    }
+    const el = document.getElementById('explore-restaurants-section');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const currentMode = MODE_CONFIG[selectedMode];
   const activeOrderId = activeOrder?.orderId || activeOrder?.id;
 
   // Debounce search query
   useEffect(() => {
-    const t = setTimeout(() => setDebouncedQuery(searchQuery.trim()), 320);
+    const t = setTimeout(() => setDebouncedQuery(searchQuery.trim()), 300);
     return () => clearTimeout(t);
   }, [searchQuery]);
 
@@ -326,10 +389,11 @@ export default function LandingPage({
     setRefreshTick((prev) => prev + 1);
   }, []);
 
-  // Fetch nearby restaurants whenever filters or location change
+  // Fetch nearby restaurants whenever API filters or location change
   useEffect(() => {
     let active = true;
     setLoadingNearby(true);
+    setNearbyError(false);
     api
       .getNearbyRestaurants({
         lat: coords?.lat ?? null,
@@ -347,7 +411,10 @@ export default function LandingPage({
         setNearbyList(list);
       })
       .catch(() => {
-        if (active) setNearbyList([]);
+        if (active) {
+          setNearbyList([]);
+          setNearbyError(true);
+        }
       })
       .finally(() => {
         if (active) setLoadingNearby(false);
@@ -356,6 +423,55 @@ export default function LandingPage({
       active = false;
     };
   }, [coords?.lat, coords?.lng, dietaryFilter, serviceFilter, debouncedQuery, refreshTick]);
+
+  // Apply refined client-side quick filters & sort order
+  const visibleRestaurants = useMemo(() => {
+    let list = nearbyList.filter((rest) => {
+      if (onlyTopRated && Number(rest.ratingAvg || 0) < 4) return false;
+      if (
+        onlyFreeDelivery &&
+        !(
+          rest.isDeliveryEnabled &&
+          Number(rest.deliveryFee || 0) === 0 &&
+          rest.isWithinDeliveryRadius !== false
+        )
+      ) {
+        return false;
+      }
+      if (onlyFastPrep && Number(rest.avgPrepTimeMinutes || 99) > 20) return false;
+      return true;
+    });
+
+    if (sortBy === 'nearest') {
+      list = [...list].sort((a, b) => {
+        const da = typeof a.distanceKm === 'number' ? a.distanceKm : Number.POSITIVE_INFINITY;
+        const db = typeof b.distanceKm === 'number' ? b.distanceKm : Number.POSITIVE_INFINITY;
+        return da - db;
+      });
+    } else if (sortBy === 'rating') {
+      list = [...list].sort((a, b) => Number(b.ratingAvg || 0) - Number(a.ratingAvg || 0));
+    } else if (sortBy === 'fastest') {
+      list = [...list].sort(
+        (a, b) => Number(a.avgPrepTimeMinutes || 25) - Number(b.avgPrepTimeMinutes || 25)
+      );
+    }
+
+    return list;
+  }, [nearbyList, onlyTopRated, onlyFreeDelivery, onlyFastPrep, sortBy]);
+
+  const hasQuickFilters = onlyTopRated || onlyFreeDelivery || onlyFastPrep;
+  const hasAnyFilters =
+    dietaryFilter !== 'all' || serviceFilter !== 'all' || Boolean(searchQuery) || hasQuickFilters;
+
+  const resetAllFilters = () => {
+    setDietaryFilter('all');
+    setServiceFilter('all');
+    setSearchQuery('');
+    setOnlyTopRated(false);
+    setOnlyFreeDelivery(false);
+    setOnlyFastPrep(false);
+    setSortBy('recommended');
+  };
 
   const handleOpenRestaurant = async (encRestId: string) => {
     if (!encRestId) return;
@@ -419,81 +535,82 @@ export default function LandingPage({
   };
 
   return (
-    <div className="min-h-screen bg-[#FAF7F2] text-[#18181B] flex flex-col justify-between pt-16 pb-24 md:pb-8">
-      {/* Fixed Top Bar - Always stays pinned while the page scrolls */}
-      <header className="fixed top-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-lg border-b border-[#EAE5DC] shadow-[0_1px_8px_rgba(24,24,27,0.04)]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#E24410] to-[#B82D01] flex items-center justify-center shadow-sm shrink-0">
-              <Utensils className="w-5 h-5 text-white" />
+    <div
+      className={`min-h-screen bg-[#FAF7F2] text-[#18181B] flex flex-col justify-between ${
+        hideTopHeader ? 'pt-0' : 'pt-16'
+      } pb-24 md:pb-10`}
+    >
+      {/* Standalone Top Header (hidden when global MarketplaceNavbar wraps LandingPage) */}
+      {!hideTopHeader && (
+        <header className="fixed top-0 left-0 right-0 z-40 bg-[#FAF7F2]/90 backdrop-blur-xl border-b border-black/[0.06]">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#D93802] to-[#B02900] flex items-center justify-center shadow-sm shrink-0">
+                <Utensils className="w-5 h-5 text-white" />
+              </div>
+              <div className="min-w-0">
+                <span className="text-lg sm:text-xl font-black tracking-tight text-[#18181B] block leading-none truncate">
+                  Menza<span className="text-[#D33401]">Order</span>
+                </span>
+                <span className="hidden sm:block text-[10px] font-bold text-stone-500 tracking-widest uppercase mt-1">
+                  Direct Dining &amp; Delivery
+                </span>
+              </div>
             </div>
-            <div className="min-w-0">
-              <span className="text-lg sm:text-xl font-black tracking-tight text-[#18181B] block leading-none truncate">
-                Menza<span className="text-[#D33401]">Order</span>
-              </span>
-              <span className="hidden sm:block text-[10px] font-bold text-zinc-500 tracking-widest uppercase mt-1">
-                Direct Dining &amp; Delivery
-              </span>
+
+            <div className="flex items-center gap-2.5 shrink-0">
+              {coords ? (
+                <button
+                  type="button"
+                  onClick={handleDisconnectGps}
+                  title="Reset current GPS"
+                  aria-label={`Reset ${coords.label}`}
+                  className="group flex items-center gap-1.5 px-3 py-1.5 rounded-full border bg-[#FFF1EC] hover:bg-red-50 border-[#FFD8CB] hover:border-red-200 text-[#D33401] hover:text-red-700 text-xs font-bold transition-all cursor-pointer"
+                >
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 group-hover:bg-red-500 shrink-0 transition-colors" />
+                  <span className="max-w-[115px] truncate">{coords.label}</span>
+                  <span className="w-4 h-4 rounded-full bg-white/80 group-hover:bg-red-100 flex items-center justify-center shrink-0">
+                    <X className="w-3 h-3" />
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleDetectLocation}
+                  disabled={detectingGps}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs font-bold transition-all cursor-pointer bg-white hover:bg-stone-50 border-black/[0.08] text-stone-700 shadow-2xs"
+                >
+                  {detectingGps ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <MapPin className="w-3.5 h-3.5 text-[#D33401] shrink-0" />
+                  )}
+                  <span className="max-w-[120px] truncate">
+                    {detectingGps ? 'Locating...' : 'Detect GPS'}
+                  </span>
+                </button>
+              )}
+
+              {activeOrderId && (
+                <button
+                  onClick={() => onTrackOrder && onTrackOrder(activeOrderId)}
+                  className="flex items-center gap-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 px-3.5 py-2 rounded-full text-xs font-extrabold transition-colors cursor-pointer shrink-0"
+                >
+                  <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
+                  <span className="truncate max-w-[105px]">Track #{activeOrderId}</span>
+                  <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                </button>
+              )}
             </div>
           </div>
-
-          <div className="flex items-center gap-2.5 shrink-0">
-            {coords ? (
-              <button
-                type="button"
-                onClick={handleDisconnectGps}
-                title="Disconnect current GPS"
-                aria-label={`Disconnect ${coords.label}`}
-                className="group flex items-center gap-1.5 px-3 py-1.5 rounded-full border bg-[#FFF1EC] hover:bg-red-50 border-[#FFD8CB] hover:border-red-200 text-[#D33401] hover:text-red-700 text-xs font-bold transition-all cursor-pointer shadow-2xs"
-              >
-                <span className="w-2 h-2 rounded-full bg-emerald-500 group-hover:bg-red-500 shrink-0 transition-colors" />
-                <span className="max-w-[115px] truncate">{coords.label}</span>
-                <span className="w-4 h-4 rounded-full bg-white/80 group-hover:bg-red-100 flex items-center justify-center shrink-0">
-                  <X className="w-3 h-3" />
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleDetectLocation}
-                disabled={detectingGps}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs font-bold transition-all cursor-pointer bg-zinc-50 hover:bg-zinc-100 border-[#E4E0D8] text-zinc-700"
-              >
-                {detectingGps ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                ) : (
-                  <MapPin className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span className="max-w-[120px] truncate">
-                  {detectingGps ? 'Locating...' : 'Detect GPS'}
-                </span>
-              </button>
-            )}
-
-            {activeOrderId ? (
-              <button
-                onClick={() => onTrackOrder && onTrackOrder(activeOrderId)}
-                className="flex items-center gap-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 px-3.5 py-2 rounded-full text-xs font-extrabold transition-colors cursor-pointer shrink-0"
-              >
-                <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
-                <span className="truncate max-w-[105px]">Track #{activeOrderId}</span>
-                <ChevronRight className="w-3.5 h-3.5 shrink-0" />
-              </button>
-            ) : (
-              <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FFF1EC] border border-[#FFD8CB] text-[#D33401] text-[11px] font-extrabold shrink-0">
-                <Tag className="w-3 h-3" />
-                0% Markup
-              </span>
-            )}
-          </div>
-        </div>
-      </header>
+        </header>
+      )}
 
       {/* Main Content */}
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 flex flex-col gap-7 sm:gap-9">
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-6 flex flex-col gap-8 sm:gap-11">
         {/* Invalid Restaurant Banner */}
         {isInvalidRestaurant && (
-          <div className="p-4 rounded-2xl bg-red-50 border border-red-200 flex items-start gap-3 shadow-2xs">
+          <div className="p-4 rounded-2xl bg-red-50/95 border border-red-200/80 flex items-start gap-3 shadow-2xs">
             <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
             <div className="text-xs text-red-900 leading-relaxed">
               <span className="font-extrabold text-sm block mb-0.5">Menu link expired or invalid</span>
@@ -502,69 +619,56 @@ export default function LandingPage({
           </div>
         )}
 
-        {/* Active Order Resume Card */}
+        {/* Active Order Live Banner */}
         {activeOrderId && (
           <button
             onClick={() => onTrackOrder && onTrackOrder(activeOrderId)}
-            className="w-full text-left flex items-center justify-between gap-4 bg-emerald-50 hover:bg-emerald-100/80 border border-emerald-200 rounded-2xl p-4 transition-colors cursor-pointer shadow-2xs"
+            className="group w-full text-left flex items-center justify-between gap-4 bg-[#1C1917] hover:bg-[#292524] text-white rounded-2xl px-4 py-3.5 sm:px-5 transition-all cursor-pointer shadow-[0_8px_24px_-8px_rgba(24,24,27,0.3)]"
           >
             <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-11 h-11 rounded-xl bg-emerald-100 border border-emerald-200 flex items-center justify-center shrink-0">
-                <Clock className="w-5 h-5 text-emerald-700" />
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center shrink-0">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
               </div>
               <div className="min-w-0">
-                <p className="text-sm font-extrabold text-emerald-950 truncate">
-                  Order #{activeOrderId} is {activeOrder?.orderStatus || 'Active'}
+                <p className="text-sm font-extrabold text-white truncate">
+                  Order #{activeOrderId} · {activeOrder?.orderStatus || 'Active'}
                 </p>
-                <p className="text-xs text-emerald-700 truncate mt-0.5">
-                  Tap to view live kitchen progress &amp; bill
+                <p className="text-xs text-stone-300 truncate mt-0.5">
+                  View live kitchen status &amp; digital receipt
                 </p>
               </div>
             </div>
-            <span className="flex items-center gap-1 bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-xs font-extrabold shrink-0 shadow-xs">
-              <span>Track</span>
+            <span className="inline-flex items-center gap-1.5 bg-emerald-500 group-hover:bg-emerald-400 text-stone-950 px-3.5 py-2 rounded-xl text-xs font-black shrink-0 transition-colors">
+              <span>Track Live</span>
               <ChevronRight className="w-3.5 h-3.5" />
             </span>
           </button>
         )}
 
-        {/* Hero Showcase + Interactive Mode Switcher */}
-        <section className="bg-gradient-to-br from-white via-[#FFFDF9] to-[#FFF4EC] rounded-3xl border border-[#EAE5DC] p-5 sm:p-7 lg:p-8 shadow-sm">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
-            {/* Editorial Hero Copy */}
-            <div className="lg:col-span-5 text-center lg:text-left flex flex-col items-center lg:items-start">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FFF1EC] border border-[#FFD8CB] text-[#D33401] text-[10.5px] font-extrabold uppercase tracking-wider mb-3.5">
-                <Sparkles className="w-3 h-3" />
-                <span>Straight From The Kitchen</span>
-              </div>
-              <h1 className="text-2xl sm:text-3xl lg:text-[34px] font-black text-[#18181B] tracking-tight leading-[1.15]">
-                Fresh food,{' '}
-                <span className="text-[#D33401]">real menu prices.</span>
-              </h1>
-              <p className="text-sm sm:text-[15px] text-zinc-600 mt-3 leading-relaxed max-w-md">
-                Order at your table with zero wait time, or enjoy self-delivery at actual restaurant rates.
-              </p>
+        {/* Flagship Editorial Split Hero (Coral Brand Signature + Bento Food Showcase) */}
+        <section
+          aria-label="Menza direct ordering modes"
+          className="relative overflow-hidden rounded-[26px] sm:rounded-[32px] bg-gradient-to-br from-[#DA3902] via-[#C22D00] to-[#8C1D00] text-white shadow-[0_22px_50px_-15px_rgba(211,52,1,0.36)] border border-white/15"
+        >
+          {/* Ambient radial light overlays */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-24 -right-24 w-96 h-96 rounded-full bg-[radial-gradient(circle,rgba(255,214,153,0.28),transparent_68%)]"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-24 -left-16 w-80 h-80 rounded-full bg-[radial-gradient(circle,rgba(0,0,0,0.22),transparent_70%)]"
+          />
 
-              <div className="mt-5 flex flex-wrap items-center justify-center lg:justify-start gap-2">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-[#EAE5DC] text-[11px] font-bold text-zinc-700 shadow-2xs">
-                  <Tag className="w-3 h-3 text-[#D33401]" />
-                  Zero 30% Markups
-                </span>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-[#EAE5DC] text-[11px] font-bold text-zinc-700 shadow-2xs">
-                  <Clock className="w-3 h-3 text-blue-600" />
-                  Live Kitchen Sync
-                </span>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-[#EAE5DC] text-[11px] font-bold text-zinc-700 shadow-2xs">
-                  <ShieldCheck className="w-3 h-3 text-emerald-600" />
-                  Verified Payments
-                </span>
-              </div>
-            </div>
-
-            {/* Interactive Mode Switcher & Link Card */}
-            <div className="lg:col-span-7 bg-white rounded-2xl border border-[#EAE5DC] p-4 sm:p-5 shadow-xs flex flex-col gap-4">
-              {/* Segmented Mode Tabs */}
-              <div className="grid grid-cols-3 bg-[#F4F1EA] rounded-xl p-1 gap-1" role="tablist">
+          <div className="relative z-10 p-5 sm:p-8 lg:p-9 grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-8 items-center">
+            {/* Left Copy, Segmented Mode Switcher & Direct CTAs */}
+            <div className="lg:col-span-7 flex flex-col gap-5">
+              {/* Segmented Mode Rail */}
+              <div
+                className="inline-grid grid-cols-3 bg-black/22 backdrop-blur-md p-1 rounded-2xl border border-white/15 w-full sm:w-fit"
+                role="tablist"
+                aria-label="Order mode"
+              >
                 {(['dinein', 'delivery', 'takeaway'] as OrderModeKey[]).map((key) => {
                   const cfg = MODE_CONFIG[key];
                   const active = selectedMode === key;
@@ -574,105 +678,194 @@ export default function LandingPage({
                       type="button"
                       role="tab"
                       aria-selected={active}
-                      onClick={() => setSelectedMode(key)}
-                      className={`min-h-[42px] px-2.5 rounded-lg flex items-center justify-center gap-1.5 text-xs transition-all cursor-pointer ${
+                      onClick={() => handleSelectOrderMode(key)}
+                      className={`px-3 sm:px-4 py-2 rounded-xl flex items-center justify-center gap-2 text-xs transition-all duration-200 cursor-pointer whitespace-nowrap ${
                         active
-                          ? 'bg-white text-[#18181B] font-extrabold shadow-xs'
-                          : 'text-slate-500 font-semibold hover:text-zinc-800'
+                          ? 'bg-white text-[#18181B] font-extrabold shadow-[0_4px_14px_rgba(0,0,0,0.18)]'
+                          : 'text-white/85 hover:text-white hover:bg-white/10 font-semibold'
                       }`}
                     >
                       {key === 'dinein' && (
-                        <QrCode className="w-3.5 h-3.5 shrink-0" style={{ color: active ? cfg.accentHex : undefined }} />
+                        <QrCode className="w-3.5 h-3.5 shrink-0" style={{ color: active ? '#D33401' : 'currentColor' }} />
                       )}
                       {key === 'delivery' && (
-                        <Bike className="w-3.5 h-3.5 shrink-0" style={{ color: active ? cfg.accentHex : undefined }} />
+                        <Bike className="w-3.5 h-3.5 shrink-0" style={{ color: active ? '#2563EB' : 'currentColor' }} />
                       )}
                       {key === 'takeaway' && (
-                        <ShoppingBag className="w-3.5 h-3.5 shrink-0" style={{ color: active ? cfg.accentHex : undefined }} />
+                        <ShoppingBag className="w-3.5 h-3.5 shrink-0" style={{ color: active ? '#059669' : 'currentColor' }} />
                       )}
-                      <span className="truncate">{cfg.label}</span>
+                      <span>{cfg.label}</span>
                     </button>
                   );
                 })}
               </div>
 
-              {/* Active Mode Details */}
-              <div className={`${currentMode.panelBgClass} rounded-xl p-4 sm:p-5 transition-colors`}>
-                <span className={`text-[10px] font-extrabold tracking-wider uppercase block ${currentMode.badgeTextClass}`}>
-                  {currentMode.badge}
-                </span>
-                <h2 className="text-lg font-extrabold text-[#18181B] mt-1 tracking-tight">
-                  {currentMode.title}
-                </h2>
-                <p className="text-xs sm:text-[13px] text-zinc-600 mt-1.5 leading-relaxed">
+              {/* Headline & Subcopy */}
+              <div className="space-y-3">
+                <h1 className="text-[28px] sm:text-[38px] lg:text-[42px] font-black tracking-[-0.03em] leading-[1.08] text-white">
+                  {currentMode.leadText}{' '}
+                  <span className="font-serif italic font-semibold text-amber-200 block sm:inline">
+                    {currentMode.serifAccent}
+                  </span>
+                </h1>
+                <p className="text-sm sm:text-[15px] text-white/88 leading-relaxed max-w-xl font-medium">
                   {currentMode.hint}
                 </p>
+              </div>
 
-                {/* Desktop/Tablet Inline Primary CTA (Phones use Thumb Dock below) */}
+              {/* Action Row */}
+              <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  onClick={onOpenScanner}
-                  style={{ backgroundColor: currentMode.accentHex }}
-                  className="hidden md:flex mt-4 w-full h-11 rounded-xl text-white font-extrabold text-sm items-center justify-center gap-2 shadow-sm hover:opacity-95 active:scale-[0.99] transition-all cursor-pointer"
+                  onClick={handleModeCtaClick}
+                  className="h-12 px-6 rounded-2xl bg-white text-[#18181B] hover:bg-amber-50 active:scale-[0.98] font-extrabold text-sm inline-flex items-center gap-2.5 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.28)] transition-all cursor-pointer"
                 >
-                  <Camera className="w-4 h-4" />
+                  {selectedMode === 'dinein' ? (
+                    <Camera className="w-4 h-4 text-[#D33401]" />
+                  ) : (
+                    <ArrowRight className="w-4 h-4 text-[#D33401]" />
+                  )}
                   <span>{currentMode.ctaLabel}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowLinkBox((p) => !p)}
+                  className={`h-12 px-4 rounded-2xl border font-bold text-xs sm:text-sm inline-flex items-center gap-2 transition-all cursor-pointer ${
+                    showLinkBox
+                      ? 'bg-black/35 border-white/40 text-white'
+                      : 'bg-white/12 hover:bg-white/20 border-white/25 text-white'
+                  }`}
+                >
+                  <Link2 className="w-4 h-4" />
+                  <span>{showLinkBox ? 'Close Link Entry' : 'Have a Link / Store ID?'}</span>
                 </button>
               </div>
 
-              {/* Quick Link / Store Code Form */}
-              <form onSubmit={(e) => handleSubmitLink(e)} className="flex flex-col gap-2 pt-0.5">
-                <label htmlFor="menza-link-input" className="flex items-center gap-1.5 text-xs font-bold text-zinc-700">
-                  <Link2 className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Have a menu link or store ID?</span>
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    id="menza-link-input"
-                    type="text"
-                    value={linkInput}
-                    onChange={(e) => {
-                      setLinkInput(e.target.value);
-                      if (linkError) setLinkError('');
-                    }}
-                    placeholder="Paste link or ID (e.g. mzs_...)"
-                    className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-[#FAF7F2] border border-[#E4E0D8] text-xs sm:text-sm text-[#18181B] placeholder:text-slate-400 focus:border-[#D33401] focus:bg-white transition-colors outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={handlePasteFromClipboard}
-                    className="h-11 px-3.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 border border-[#E4E0D8] text-xs font-bold text-zinc-700 flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
-                  >
-                    <ClipboardPaste className="w-3.5 h-3.5" />
-                    <span>Paste</span>
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={submittingLink}
-                    aria-label="Open menu link"
-                    className={`w-11 h-11 rounded-xl flex items-center justify-center text-white shrink-0 cursor-pointer transition-colors ${
-                      linkInput.trim() ? 'bg-[#18181B] hover:bg-zinc-800' : 'bg-slate-400 hover:bg-slate-500'
-                    }`}
-                  >
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
+              {/* Expandable Link / Store Code Form */}
+              {showLinkBox && (
+                <form
+                  onSubmit={(e) => handleSubmitLink(e)}
+                  className="p-2 rounded-2xl bg-black/22 backdrop-blur-md border border-white/20 flex flex-col gap-2 max-w-xl animate-float-in"
+                >
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="menza-link-input"
+                      type="text"
+                      value={linkInput}
+                      onChange={(e) => {
+                        setLinkInput(e.target.value);
+                        if (linkError) setLinkError('');
+                      }}
+                      placeholder="Paste restaurant menu link or store ID (e.g. mzs_...)"
+                      className="flex-1 min-w-0 h-10 px-3.5 rounded-xl bg-white text-base sm:text-sm font-medium text-[#18181B] placeholder:text-stone-400 outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={handlePasteFromClipboard}
+                      className="h-10 px-3 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-bold text-white inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                    >
+                      <ClipboardPaste className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Paste</span>
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={submittingLink}
+                      aria-label="Open menu link"
+                      className="h-10 px-4 rounded-xl bg-[#18181B] hover:bg-zinc-800 text-xs font-extrabold text-white inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                    >
+                      <span>{submittingLink ? 'Opening...' : 'Open'}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  {linkError && <p className="text-xs font-semibold text-amber-200 px-1">{linkError}</p>}
+                </form>
+              )}
+
+              {/* Subtle Hairline Value Trust Strip */}
+              <div className="pt-3 border-t border-white/15 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11.5px] font-semibold text-white/90">
+                <span className="inline-flex items-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  0% Aggregator Markup
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  Live Kitchen Sync
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                  Direct Verified Pay &amp; 5% Delivery GST
+                </span>
+              </div>
+            </div>
+
+            {/* Right Asymmetric Culinary Photo Bento Showcase (Desktop & Tablet) */}
+            <div className="hidden md:grid lg:col-span-5 grid-cols-12 grid-rows-2 gap-3 h-[300px] lg:h-[325px]">
+              {/* Primary Feature Card */}
+              <div className="col-span-7 row-span-2 relative rounded-2xl overflow-hidden ring-1 ring-white/25 shadow-xl group">
+                <img
+                  src="/images/restaurants/restaurant-tandoor-grill.jpg"
+                  alt="Signature Indian dining & biryani table spread"
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent" />
+                <div className="absolute top-3 left-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/50 backdrop-blur-md border border-white/15 text-[10.5px] font-bold text-white">
+                  <QrCode className="w-3 h-3 text-amber-300" />
+                  <span>Instant Table Menu</span>
                 </div>
-                {linkError && (
-                  <p className="text-xs font-semibold text-red-600">{linkError}</p>
-                )}
-              </form>
+                <div className="absolute bottom-3 left-3 right-3">
+                  <p className="text-[11px] font-semibold text-amber-200 uppercase tracking-wider">
+                    True Menu Pricing
+                  </p>
+                  <p className="text-sm font-extrabold text-white leading-snug mt-0.5">
+                    Same price as dining at the restaurant
+                  </p>
+                </div>
+              </div>
+
+              {/* Top Right Secondary Card */}
+              <div className="col-span-5 row-span-1 relative rounded-2xl overflow-hidden ring-1 ring-white/25 shadow-lg group">
+                <img
+                  src="/images/restaurants/restaurant-indian-veg.jpg"
+                  alt="Traditional Indian thali and masala dosa"
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
+                <span className="absolute bottom-2.5 left-2.5 right-2.5 text-[11px] font-bold text-white leading-tight">
+                  Kitchen-Direct Order Updates
+                </span>
+              </div>
+
+              {/* Bottom Right Secondary Card */}
+              <div className="col-span-5 row-span-1 relative rounded-2xl overflow-hidden ring-1 ring-white/25 shadow-lg group">
+                <img
+                  src="/images/restaurants/restaurant-cafe-bistro.jpg"
+                  alt="Artisan neighborhood cafe & takeaway"
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
+                <span className="absolute bottom-2.5 left-2.5 right-2.5 text-[11px] font-bold text-white leading-tight">
+                  Dine-In · Pickup · Delivery
+                </span>
+              </div>
             </div>
           </div>
         </section>
 
-        {/* Recently Visited Strip */}
+        {/* Recently Visited ("Order Again") Strip */}
         {recentRestaurants.length > 0 && (
-          <section className="flex flex-col gap-3">
-            <div className="flex items-center justify-between px-0.5">
-              <h2 className="text-sm sm:text-base font-black text-[#18181B] tracking-tight">Recently Visited</h2>
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Order Again</span>
+          <section className="flex flex-col gap-3.5">
+            <div className="flex items-end justify-between px-0.5">
+              <div>
+                <h2 className="text-base sm:text-lg font-black text-[#18181B] tracking-tight">
+                  Order Again
+                </h2>
+                <p className="text-xs text-stone-500 mt-0.5">
+                  Jump right back into kitchens you visited recently
+                </p>
+              </div>
             </div>
-            <div className="flex items-stretch gap-3 overflow-x-auto pb-1 no-scrollbar">
+            <div className="flex items-stretch gap-3.5 overflow-x-auto pb-1.5 no-scrollbar">
               {recentRestaurants.map((rec: any, recIdx: number) => {
                 const recKey = `rec-${rec.encryptedRestaurantId || rec.restaurantId || recIdx}`;
                 const rawRecLogo = cleanImageUrl(rec.logoUrl);
@@ -685,9 +878,9 @@ export default function LandingPage({
                     key={rec.encryptedRestaurantId || rec.restaurantId || recIdx}
                     type="button"
                     onClick={() => handleOpenRestaurant(rec.encryptedRestaurantId)}
-                    className="min-w-[225px] max-w-[250px] bg-white hover:border-[#D33401]/60 hover:shadow-sm border border-[#EAE5DC] rounded-2xl p-3 flex items-center gap-3 text-left shrink-0 transition-all cursor-pointer shadow-2xs"
+                    className="group min-w-[235px] max-w-[265px] bg-white hover:border-[#D33401]/50 hover:shadow-[0_10px_26px_-10px_rgba(211,52,1,0.22)] border border-black/[0.06] rounded-2xl p-3 flex items-center gap-3 text-left shrink-0 transition-all duration-200 cursor-pointer shadow-[0_2px_8px_-3px_rgba(24,24,27,0.05)]"
                   >
-                    <div className="w-12 h-12 rounded-xl bg-[#FFF1EC] border border-[#FFD8CB] overflow-hidden flex items-center justify-center shrink-0">
+                    <div className="w-12 h-12 rounded-xl bg-[#FFF4EF] border border-[#FFD8CB]/70 overflow-hidden flex items-center justify-center shrink-0">
                       <img
                         src={recLogoSrc}
                         alt={rec.restaurantName || 'Restaurant logo'}
@@ -700,12 +893,14 @@ export default function LandingPage({
                       />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs sm:text-sm font-extrabold text-[#18181B] truncate">{rec.restaurantName}</p>
-                      <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                      <p className="text-[13.5px] font-extrabold text-[#18181B] group-hover:text-[#D33401] transition-colors truncate">
+                        {rec.restaurantName}
+                      </p>
+                      <p className="text-[11.5px] text-stone-500 truncate mt-0.5">
                         {rec.city || (rec.isDeliveryEnabled ? 'Delivery & Dine-In' : 'Dine-In')}
                       </p>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                    <ChevronRight className="w-4 h-4 text-stone-400 group-hover:text-[#D33401] group-hover:translate-x-0.5 transition-all shrink-0" />
                   </button>
                 );
               })}
@@ -713,88 +908,177 @@ export default function LandingPage({
           </section>
         )}
 
-        {/* Explore / Nearby Restaurants Section (Search, Filters, User-to-Restaurant Map, & Grid) */}
+        {/* Photorealistic Studio Dish Medallions ("What's on your mind?") */}
         <section className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-end justify-between gap-3 px-0.5">
+          <div className="flex items-end justify-between px-0.5">
             <div>
-              <div className="flex items-center gap-2.5">
-                <h2 className="text-lg sm:text-xl font-black text-[#18181B] tracking-tight">
-                  {coords ? 'Restaurants Near You' : 'Explore Restaurants'}
+              <h2 className="text-lg sm:text-[21px] font-black text-[#18181B] tracking-[-0.02em]">
+                What&apos;s on your mind?
+              </h2>
+              <p className="text-xs text-stone-500 mt-0.5">
+                Tap a cuisine to filter kitchens serving your craving
+              </p>
+            </div>
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="text-xs font-extrabold text-[#D33401] hover:underline cursor-pointer shrink-0"
+              >
+                Show All
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-flow-col auto-cols-[84px] sm:auto-cols-[100px] lg:grid-cols-8 lg:grid-flow-row gap-3.5 sm:gap-4 overflow-x-auto pb-2 no-scrollbar">
+            {CUISINE_COLLECTIONS.map((item) => {
+              const active = searchQuery.trim().toLowerCase() === item.query;
+              return (
+                <button
+                  key={item.label}
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery(active ? '' : item.query);
+                    const el = document.getElementById('explore-restaurants-section');
+                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  className="flex flex-col items-center gap-2 group cursor-pointer focus:outline-none"
+                >
+                  <div
+                    className={`w-[76px] h-[76px] sm:w-[92px] sm:h-[92px] rounded-full overflow-hidden transition-all duration-300 bg-[#FAF7F2] ${
+                      active
+                        ? 'ring-[2.5px] ring-[#D33401] ring-offset-[3px] ring-offset-[#FAF7F2] shadow-[0_12px_24px_-8px_rgba(211,52,1,0.38)] scale-[1.03]'
+                        : 'ring-1 ring-black/[0.06] group-hover:ring-[#D33401]/45 group-hover:-translate-y-1 shadow-[0_4px_14px_-6px_rgba(24,24,27,0.12)]'
+                    }`}
+                  >
+                    <img
+                      src={item.image}
+                      alt={item.label}
+                      loading="lazy"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                    />
+                  </div>
+                  <span
+                    className={`text-xs sm:text-[13px] font-bold text-center tracking-tight leading-tight transition-colors ${
+                      active ? 'text-[#D33401] font-extrabold' : 'text-[#27272A] group-hover:text-[#D33401]'
+                    }`}
+                  >
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Explore / Nearby Restaurants Section */}
+        <section id="explore-restaurants-section" className="flex flex-col gap-5 scroll-mt-24">
+          {/* Header Row with Location Status & Segmented List/Map View Switch */}
+          <div className="flex flex-wrap items-center justify-between gap-3 px-0.5">
+            <div>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h2 className="text-xl sm:text-2xl font-black text-[#18181B] tracking-[-0.025em]">
+                  {coords ? 'Restaurants Near You' : 'Explore Kitchens & Tables'}
                 </h2>
-                {!loadingNearby && nearbyList.length > 0 && (
-                  <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#EAE5DC] text-[11px] font-bold text-slate-600 shadow-2xs">
-                    {nearbyList.length} {nearbyList.length === 1 ? 'place' : 'places'}
+                {!loadingNearby && visibleRestaurants.length > 0 && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-white border border-black/[0.08] text-[11px] font-extrabold text-stone-600 shadow-2xs">
+                    {visibleRestaurants.length}
                   </span>
                 )}
               </div>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs sm:text-[13px] text-stone-500 mt-1">
                 {coords
-                  ? `Showing results near ${coords.label} · Use GPS toggle in top bar to reset`
-                  : 'Tap Detect GPS in top bar or the map icon to see nearby restaurants'}
+                  ? `Showing kitchens near ${coords.label}`
+                  : 'Enable GPS or open Map view to see live distances & delivery zones'}
               </p>
+            </div>
+
+            {/* Segmented List / Map Switcher */}
+            <div className="inline-flex items-center p-1 rounded-xl bg-white border border-black/[0.08] shadow-2xs shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowMapSearch(false)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                  !showMapSearch
+                    ? 'bg-[#18181B] text-white shadow-xs'
+                    : 'text-stone-600 hover:text-[#18181B]'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Grid</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowMapSearch(true)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                  showMapSearch
+                    ? 'bg-[#D33401] text-white shadow-xs'
+                    : 'text-stone-600 hover:text-[#18181B]'
+                }`}
+              >
+                <MapIcon className="w-3.5 h-3.5" />
+                <span>Map</span>
+              </button>
             </div>
           </div>
 
-          {/* Search & Dietary / Service Filters inside Explore Restaurants */}
-          <div className="bg-white rounded-2xl border border-[#EAE5DC] p-3.5 sm:p-4 shadow-xs flex flex-col gap-3">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowMapSearch((prev) => !prev)}
-                aria-expanded={showMapSearch}
-                aria-label={showMapSearch ? 'Hide map' : 'Open user to restaurant map'}
-                title={showMapSearch ? 'Hide map' : 'See your location & restaurants on Google Maps'}
-                className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer shadow-2xs transition-all ${
-                  showMapSearch
-                    ? 'bg-[#18181B] border-[#18181B] ring-2 ring-[#D33401]/25'
-                    : 'bg-[#FAF7F2] hover:bg-[#FFF8F5] border-[#E4E0D8] hover:border-[#D33401]/40'
-                }`}
-              >
-                {/* Google Maps pin logo only */}
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                  <path d="M12 2C7.58 2 4 5.58 4 10c0 5.5 6.8 11.4 7.7 12.16a.48.48 0 00.6 0C13.2 21.4 20 15.5 20 10c0-4.42-3.58-8-8-8z" fill="#EA4335"/>
-                  <path d="M12 2c-2.4 0-4.55 1.06-6.02 2.74L12 10V2z" fill="#4285F4"/>
-                  <path d="M5.98 4.74A7.96 7.96 0 004 10c0 1.94.82 3.92 2.13 5.74L12 10 5.98 4.74z" fill="#FBBC04"/>
-                  <path d="M6.13 15.74C7.9 18.2 10.45 20.66 11.7 22.16a.48.48 0 00.6 0c1.05-.9 3.1-2.8 4.87-4.96L12 10l-5.87 5.74z" fill="#34A853"/>
-                  <circle cx="12" cy="10" r="3.2" fill="#FFFFFF"/>
-                </svg>
-              </button>
-
+          {/* Unified Sleek Search + Smart Filter & Sort Toolbar */}
+          <div className="bg-white/95 backdrop-blur-md rounded-2xl border border-black/[0.07] p-3 sm:p-3.5 shadow-[0_2px_16px_-6px_rgba(24,24,27,0.06)] flex flex-col gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              {/* Search Box */}
               <div className="relative flex-1 flex items-center min-w-0">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
+                <Search className="w-4 h-4 text-stone-400 absolute left-3.5 pointer-events-none" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search restaurants, cuisines, or city..."
-                  className="w-full h-11 pl-10 pr-9 rounded-xl bg-[#FAF7F2] border border-[#E4E0D8] text-sm text-[#18181B] placeholder:text-slate-400 focus:border-[#D33401] focus:bg-white transition-colors outline-none"
+                  placeholder="Search restaurant name, dish, or locality..."
+                  className="w-full h-11 pl-10 pr-9 rounded-xl bg-[#FAF7F2]/80 border border-black/[0.07] text-base sm:text-sm font-medium text-[#18181B] placeholder:text-stone-400 focus:border-[#D33401] focus:bg-white transition-colors outline-none"
                 />
                 {searchQuery.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
                     aria-label="Clear search"
-                    className="absolute right-2.5 p-1.5 rounded-full hover:bg-zinc-200/70 text-slate-500 cursor-pointer transition-colors"
+                    className="absolute right-2.5 p-1.5 rounded-full hover:bg-stone-200/70 text-stone-500 cursor-pointer transition-colors"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={handleRefreshDiscovery}
-                disabled={loadingNearby}
-                aria-label="Refresh restaurants"
-                title="Refresh restaurants"
-                className="w-11 h-11 rounded-xl bg-[#FAF7F2] hover:bg-zinc-100 border border-[#E4E0D8] text-zinc-700 flex items-center justify-center shrink-0 cursor-pointer transition-colors disabled:opacity-60"
-              >
-                <RefreshCw className={`w-4 h-4 ${loadingNearby ? 'animate-spin text-[#D33401]' : ''}`} />
-              </button>
+              {/* Sort + Refresh Controls */}
+              <div className="flex items-center gap-2 shrink-0">
+                <label htmlFor="landing-sort-select" className="sr-only">
+                  Sort restaurants
+                </label>
+                <select
+                  id="landing-sort-select"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as SortOption)}
+                  className="h-11 px-3.5 rounded-xl bg-[#FAF7F2]/80 border border-black/[0.07] text-xs font-extrabold text-[#18181B] outline-none focus:border-[#D33401] cursor-pointer"
+                >
+                  <option value="recommended">Sort: Recommended</option>
+                  {coords && <option value="nearest">Nearest First</option>}
+                  <option value="rating">Top Rated</option>
+                  <option value="fastest">Fastest Prep</option>
+                </select>
+
+                <button
+                  type="button"
+                  onClick={handleRefreshDiscovery}
+                  disabled={loadingNearby}
+                  aria-label="Refresh restaurants"
+                  title="Refresh restaurants"
+                  className="w-11 h-11 rounded-xl bg-[#FAF7F2]/80 hover:bg-stone-100 border border-black/[0.07] text-stone-700 flex items-center justify-center shrink-0 cursor-pointer transition-colors disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-4 h-4 ${loadingNearby ? 'animate-spin text-[#D33401]' : ''}`} />
+                </button>
+              </div>
             </div>
 
+            {/* Unified Horizontal Pills: Dietary + Service Mode + Smart Quality Filters */}
             <div className="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar">
-              {/* Dietary Chips */}
               {(
                 [
                   { id: 'all', label: 'All Food' },
@@ -808,23 +1092,31 @@ export default function LandingPage({
                     key={f.id}
                     type="button"
                     onClick={() => setDietaryFilter(f.id)}
-                    className={`h-9 px-3.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
+                    className={`h-8.5 px-3 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
                       active
                         ? f.id === 'veg'
                           ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
                           : f.id === 'nonveg'
                           ? 'bg-red-600 text-white border-red-600 shadow-2xs'
                           : 'bg-[#18181B] text-white border-[#18181B] shadow-2xs'
-                        : 'bg-[#FAF7F2] text-zinc-700 border-[#E4E0D8] hover:bg-zinc-100'
+                        : 'bg-[#FAF7F2] text-stone-700 border-black/[0.07] hover:bg-stone-100'
                     }`}
                   >
                     {f.id === 'veg' && (
-                      <span className={`w-2.5 h-2.5 rounded-[3px] border flex items-center justify-center ${active ? 'border-white' : 'border-emerald-600'}`}>
+                      <span
+                        className={`w-2.5 h-2.5 rounded-[3px] border flex items-center justify-center ${
+                          active ? 'border-white' : 'border-emerald-600'
+                        }`}
+                      >
                         <span className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-white' : 'bg-emerald-600'}`} />
                       </span>
                     )}
                     {f.id === 'nonveg' && (
-                      <span className={`w-2.5 h-2.5 rounded-[3px] border flex items-center justify-center ${active ? 'border-white' : 'border-red-600'}`}>
+                      <span
+                        className={`w-2.5 h-2.5 rounded-[3px] border flex items-center justify-center ${
+                          active ? 'border-white' : 'border-red-600'
+                        }`}
+                      >
                         <span className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-white' : 'bg-red-600'}`} />
                       </span>
                     )}
@@ -833,16 +1125,15 @@ export default function LandingPage({
                 );
               })}
 
-              <span className="h-5 w-px bg-[#E4E0D8] shrink-0 mx-1" />
+              <span className="h-4 w-px bg-stone-200 shrink-0 mx-0.5" />
 
-              {/* Service Mode Chips */}
               <button
                 type="button"
                 onClick={() => setServiceFilter(serviceFilter === 'delivery' ? 'all' : 'delivery')}
-                className={`h-9 px-3.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
+                className={`h-8.5 px-3 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
                   serviceFilter === 'delivery'
                     ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
-                    : 'bg-[#FAF7F2] text-zinc-700 border-[#E4E0D8] hover:bg-zinc-100'
+                    : 'bg-[#FAF7F2] text-stone-700 border-black/[0.07] hover:bg-stone-100'
                 }`}
               >
                 <Bike className="w-3.5 h-3.5" />
@@ -852,15 +1143,66 @@ export default function LandingPage({
               <button
                 type="button"
                 onClick={() => setServiceFilter(serviceFilter === 'dinein' ? 'all' : 'dinein')}
-                className={`h-9 px-3.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
+                className={`h-8.5 px-3 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
                   serviceFilter === 'dinein'
                     ? 'bg-[#D33401] text-white border-[#D33401] shadow-2xs'
-                    : 'bg-[#FAF7F2] text-zinc-700 border-[#E4E0D8] hover:bg-zinc-100'
+                    : 'bg-[#FAF7F2] text-stone-700 border-black/[0.07] hover:bg-stone-100'
                 }`}
               >
                 <Utensils className="w-3.5 h-3.5" />
                 <span>Dine-In</span>
               </button>
+
+              <span className="h-4 w-px bg-stone-200 shrink-0 mx-0.5" />
+
+              <button
+                type="button"
+                onClick={() => setOnlyTopRated((p) => !p)}
+                className={`h-8.5 px-3 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
+                  onlyTopRated
+                    ? 'bg-amber-500 text-white border-amber-500 shadow-2xs'
+                    : 'bg-[#FAF7F2] text-stone-700 border-black/[0.07] hover:bg-stone-100'
+                }`}
+              >
+                <Award className="w-3.5 h-3.5" />
+                <span>Rated 4.0+</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOnlyFreeDelivery((p) => !p)}
+                className={`h-8.5 px-3 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
+                  onlyFreeDelivery
+                    ? 'bg-emerald-700 text-white border-emerald-700 shadow-2xs'
+                    : 'bg-[#FAF7F2] text-stone-700 border-black/[0.07] hover:bg-stone-100'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Free Delivery</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOnlyFastPrep((p) => !p)}
+                className={`h-8.5 px-3 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
+                  onlyFastPrep
+                    ? 'bg-[#18181B] text-white border-[#18181B] shadow-2xs'
+                    : 'bg-[#FAF7F2] text-stone-700 border-black/[0.07] hover:bg-stone-100'
+                }`}
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span>Under 20m</span>
+              </button>
+
+              {hasAnyFilters && (
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="h-8.5 px-3 rounded-full text-xs font-bold text-[#D33401] hover:bg-[#FFF1EC] shrink-0 cursor-pointer transition-colors"
+                >
+                  Reset
+                </button>
+              )}
             </div>
 
             {gpsStatusMsg && (
@@ -874,7 +1216,7 @@ export default function LandingPage({
           {showMapSearch && (
             <ExploreMapSearch
               coords={coords}
-              restaurants={nearbyList}
+              restaurants={visibleRestaurants}
               loadingRestaurants={loadingNearby}
               onSelectMapLocation={handleSelectMapLocation}
               onSelectRestaurant={handleOpenRestaurant}
@@ -882,48 +1224,66 @@ export default function LandingPage({
             />
           )}
 
+          {/* Restaurant Feed */}
           {loadingNearby ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {[1, 2, 3, 4, 5, 6].map((idx) => (
-                <div key={idx} className="bg-white rounded-2xl border border-[#EAE5DC] overflow-hidden animate-pulse">
-                  <div className="aspect-[16/10] bg-zinc-100" />
-                  <div className="p-4 flex flex-col gap-2.5">
-                    <div className="h-4 w-2/3 bg-zinc-100 rounded" />
-                    <div className="h-3 w-1/2 bg-zinc-100 rounded" />
-                    <div className="h-6 w-full bg-zinc-50 rounded mt-2" />
+                <div
+                  key={idx}
+                  className="bg-white rounded-[22px] border border-black/[0.06] overflow-hidden shadow-2xs"
+                >
+                  <div className="aspect-[16/10] menza-shimmer" />
+                  <div className="p-4.5 flex flex-col gap-3">
+                    <div className="h-4.5 w-2/3 rounded-lg menza-shimmer" />
+                    <div className="h-3.5 w-1/2 rounded-lg menza-shimmer" />
+                    <div className="h-7 w-full rounded-xl menza-shimmer mt-1" />
                   </div>
                 </div>
               ))}
             </div>
-          ) : nearbyList.length === 0 ? (
-            <div className="bg-white rounded-3xl border border-[#EAE5DC] p-8 text-center flex flex-col items-center gap-3.5 shadow-xs">
-              <div className="w-14 h-14 rounded-2xl bg-[#FFF1EC] border border-[#FFD8CB] flex items-center justify-center text-[#D33401]">
-                <Store className="w-6 h-6" />
+          ) : visibleRestaurants.length === 0 ? (
+            <div className="bg-white rounded-3xl border border-black/[0.07] p-9 text-center flex flex-col items-center gap-4 shadow-xs">
+              <div className="w-15 h-15 rounded-2xl bg-[#FFF1EC] border border-[#FFD8CB] flex items-center justify-center text-[#D33401]">
+                <Store className="w-7 h-7" />
               </div>
               <div>
-                <p className="text-base font-extrabold text-[#18181B]">No matching restaurants found nearby</p>
-                <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-md mx-auto">
-                  Try clearing your search or dietary filters, or scan a restaurant QR code directly.
+                <p className="text-base sm:text-lg font-black text-[#18181B]">
+                  {nearbyError
+                    ? 'Unable to load restaurants right now'
+                    : hasQuickFilters && nearbyList.length > 0
+                    ? 'No restaurants match those quick filters'
+                    : 'No matching restaurants found nearby'}
+                </p>
+                <p className="text-xs sm:text-sm text-stone-500 mt-1 max-w-md mx-auto leading-relaxed">
+                  {nearbyError
+                    ? 'Check your connection and tap Retry, or scan a restaurant QR code directly at your table.'
+                    : 'Clear filters to see more nearby kitchens, or open any outlet via Table QR code.'}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center justify-center gap-2.5 mt-1">
-                {(dietaryFilter !== 'all' || serviceFilter !== 'all' || searchQuery) && (
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                {nearbyError && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setDietaryFilter('all');
-                      setServiceFilter('all');
-                      setSearchQuery('');
-                    }}
-                    className="px-4 py-2.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-xs font-extrabold text-zinc-800 cursor-pointer transition-colors"
+                    onClick={handleRefreshDiscovery}
+                    className="px-4.5 py-2.5 rounded-xl bg-[#18181B] hover:bg-zinc-800 text-xs font-extrabold text-white inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
-                    Clear Filters
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Retry</span>
+                  </button>
+                )}
+                {hasAnyFilters && (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="px-4.5 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-extrabold text-stone-800 cursor-pointer transition-colors"
+                  >
+                    Reset All Filters
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={onOpenScanner}
-                  className="px-4 py-2.5 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+                  className="px-4.5 py-2.5 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors"
                 >
                   <QrCode className="w-3.5 h-3.5" />
                   <span>Scan Table QR</span>
@@ -931,8 +1291,8 @@ export default function LandingPage({
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {nearbyList.map((rest, idx) => {
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              {visibleRestaurants.map((rest, idx) => {
                 const rawImgSrc =
                   cleanImageUrl(rest.bannerImageUrl) || cleanImageUrl(rest.logoUrl);
                 const imgKey = `${rest.restaurantId || rest.encryptedRestaurantId || idx}:${rawImgSrc || 'none'}`;
@@ -946,15 +1306,26 @@ export default function LandingPage({
                   Array.isArray(rest.cuisines) && rest.cuisines.length > 0
                     ? rest.cuisines.slice(0, 3).join(' · ')
                     : rest.city || 'Multi-Cuisine Kitchen';
+                const prepMins = rest.avgPrepTimeMinutes || 20;
+
+                const deliveryHeadline = !rest.isDeliveryEnabled
+                  ? null
+                  : hasDist && rest.isWithinDeliveryRadius === false
+                  ? `Beyond ${rest.deliveryRadiusKm || 5} km delivery zone`
+                  : Number(rest.deliveryFee || 0) > 0
+                  ? rest.freeDeliveryAbove
+                    ? `Delivery ₹${rest.deliveryFee} · Free above ₹${rest.freeDeliveryAbove}`
+                    : `Store delivery ₹${rest.deliveryFee}`
+                  : 'Free Delivery';
 
                 return (
                   <button
                     key={rest.restaurantId || rest.encryptedRestaurantId || idx}
                     type="button"
                     onClick={() => handleOpenRestaurant(rest.encryptedRestaurantId)}
-                    className="group text-left bg-white hover:border-[#D33401]/60 rounded-2xl border border-[#EAE5DC] overflow-hidden shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 cursor-pointer flex flex-col h-full"
+                    className="group text-left bg-white rounded-[22px] border border-black/[0.06] overflow-hidden shadow-[0_2px_10px_-3px_rgba(24,24,27,0.05)] hover:shadow-[0_20px_40px_-14px_rgba(24,24,27,0.16)] hover:border-[#D33401]/35 hover:-translate-y-1 transition-all duration-300 cursor-pointer flex flex-col h-full"
                   >
-                    {/* Visual Banner */}
+                    {/* Editorial Visual Header */}
                     <div className="relative aspect-[16/10] w-full bg-[#F3EFE8] overflow-hidden shrink-0">
                       <img
                         src={imgSrc}
@@ -965,98 +1336,111 @@ export default function LandingPage({
                             markImageFailed(imgKey);
                           }
                         }}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 ease-out"
                       />
 
-                      {/* Subtle Editorial Scrim */}
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-black/15 pointer-events-none" />
+                      {/* Warm Bottom Contrast Scrim */}
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-black/10 pointer-events-none" />
 
-                      {/* Top Overlays */}
+                      {/* Top Row: Clean Status + Rating */}
                       <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
                         <span
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-extrabold tracking-wide uppercase backdrop-blur-md shadow-xs ${
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-extrabold tracking-wide uppercase backdrop-blur-md ${
                             isOpen
-                              ? 'bg-emerald-950/80 text-emerald-100 border border-emerald-400/25'
-                              : 'bg-zinc-900/80 text-zinc-200 border border-white/10'
+                              ? 'bg-black/45 text-white border border-white/15'
+                              : 'bg-zinc-900/90 text-zinc-200 border border-white/10'
                           }`}
                         >
-                          {isOpen && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />}
-                          {isOpen ? 'Open Now' : rest.operatingStatus || 'Closed'}
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              isOpen ? 'bg-emerald-400' : 'bg-stone-400'
+                            }`}
+                          />
+                          {isOpen ? 'Open' : rest.operatingStatus || 'Closed'}
                         </span>
 
                         {Number(rest.ratingAvg || 0) > 0 && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/95 text-[11px] font-extrabold text-[#18181B] shadow-xs">
-                            <Star className="w-3 h-3 fill-amber-400 text-amber-500" />
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-700 text-white text-[11px] font-black shadow-sm">
                             <span>{Number(rest.ratingAvg).toFixed(1)}</span>
+                            <Star className="w-2.5 h-2.5 fill-white text-white" />
                           </span>
                         )}
                       </div>
 
-                      {/* Bottom Overlays */}
-                      <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2">
-                        {rest.city ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/55 text-white/95 text-[10.5px] font-semibold backdrop-blur-sm truncate max-w-[60%]">
-                            <MapPin className="w-2.5 h-2.5 shrink-0 text-[#FFD8CB]" />
-                            <span className="truncate">{rest.city}</span>
-                          </span>
-                        ) : (
-                          <span />
-                        )}
+                      {/* Bottom Scrim Overlay: Store Value Callout + ETA & Distance */}
+                      <div className="absolute bottom-3 left-3.5 right-3.5 flex items-end justify-between gap-2">
+                        <div className="min-w-0">
+                          {deliveryHeadline ? (
+                            <span className="text-[12.5px] font-black text-white tracking-tight drop-shadow-xs block truncate">
+                              {deliveryHeadline}
+                            </span>
+                          ) : (
+                            <span className="text-[12.5px] font-black text-white tracking-tight drop-shadow-xs block truncate">
+                              {rest.isDineInEnabled !== false ? 'Dine-In QR Ready' : 'Counter Pickup'}
+                            </span>
+                          )}
+                        </div>
 
-                        {hasDist && (
-                          <span className="px-2.5 py-0.5 rounded-full bg-zinc-950/80 text-white text-[10.5px] font-bold backdrop-blur-md shrink-0">
-                            {Number(rest.distanceKm).toFixed(1)} km away
-                          </span>
-                        )}
+                        <span className="px-2 py-0.5 rounded-md bg-black/55 backdrop-blur-sm text-white/95 text-[10.5px] font-bold shrink-0">
+                          ~{prepMins}m{hasDist ? ` · ${Number(rest.distanceKm).toFixed(1)} km` : ''}
+                        </span>
                       </div>
                     </div>
 
-                    {/* Restaurant Body */}
+                    {/* Crisp Restaurant Body */}
                     <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                      <div className="flex flex-col gap-1">
+                      <div className="space-y-1">
                         <div className="flex items-start justify-between gap-2">
-                          <h3 className="text-[15px] font-black text-[#18181B] leading-snug line-clamp-1 group-hover:text-[#D33401] transition-colors">
+                          <h3 className="text-[16px] font-black text-[#18181B] tracking-[-0.015em] leading-snug line-clamp-1 group-hover:text-[#D33401] transition-colors">
                             {rest.restaurantName}
                           </h3>
-                          <DietaryBadge dietaryType={rest.dietaryType} />
+                          <DietaryIndicator dietaryType={rest.dietaryType} />
                         </div>
-                        <p className="text-xs font-medium text-slate-600 line-clamp-1">{cuisinesText}</p>
-                        {rest.address && (
-                          <p className="text-[11px] text-slate-400 line-clamp-1">{rest.address}</p>
+
+                        <p className="text-[13px] font-medium text-stone-600 line-clamp-1">
+                          {cuisinesText}
+                        </p>
+
+                        {(rest.address || rest.city) && (
+                          <p className="text-[11.5px] text-stone-400 line-clamp-1 flex items-center gap-1">
+                            <MapPin className="w-3 h-3 text-stone-300 shrink-0" />
+                            <span className="truncate">{rest.address || rest.city}</span>
+                          </p>
                         )}
                       </div>
 
-                      {/* Service & Fee Tags */}
-                      <div className="flex flex-wrap items-center gap-1.5 pt-3 border-t border-[#F4F1EA]">
-                        {rest.isDeliveryEnabled ? (
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10.5px] font-extrabold ${
-                              hasDist && rest.isWithinDeliveryRadius === false
-                                ? 'bg-zinc-100 text-zinc-500'
-                                : 'bg-blue-50 text-blue-700'
-                            }`}
-                          >
-                            <Bike className="w-3 h-3" />
-                            <span>
-                              {hasDist && rest.isWithinDeliveryRadius === false
-                                ? `Beyond ${rest.deliveryRadiusKm || 5}km zone`
-                                : Number(rest.deliveryFee || 0) > 0
-                                ? `Delivery ₹${rest.deliveryFee}`
-                                : 'Free Delivery'}
+                      {/* Clean Minimal Capability Footer */}
+                      <div className="flex items-center justify-between gap-2 pt-3 border-t border-[#F3EFE8]">
+                        <div className="flex items-center gap-2 text-[11px] font-bold text-stone-600 min-w-0 truncate">
+                          {rest.isDineInEnabled !== false && (
+                            <span className="inline-flex items-center gap-1 text-[#D33401]">
+                              <Utensils className="w-3 h-3" />
+                              Dine-In
                             </span>
-                          </span>
-                        ) : null}
+                          )}
+                          {rest.isDeliveryEnabled && (
+                            <span
+                              className={`inline-flex items-center gap-1 ${
+                                hasDist && rest.isWithinDeliveryRadius === false
+                                  ? 'text-stone-400'
+                                  : 'text-blue-700'
+                              }`}
+                            >
+                              <Bike className="w-3 h-3" />
+                              Delivery
+                            </span>
+                          )}
+                          {rest.isSelfPickupEnabled && (
+                            <span className="inline-flex items-center gap-1 text-emerald-700">
+                              <ShoppingBag className="w-3 h-3" />
+                              Pickup
+                            </span>
+                          )}
+                        </div>
 
-                        {rest.isDineInEnabled !== false && (
-                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FFF1EC] text-[#D33401] text-[10.5px] font-extrabold">
-                            <Utensils className="w-3 h-3" />
-                            <span>Dine-In</span>
-                          </span>
-                        )}
-
-                        <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-bold text-slate-500">
-                          <Clock className="w-3 h-3" />
-                          <span>~{rest.avgPrepTimeMinutes || 20}m</span>
+                        <span className="inline-flex items-center gap-1 text-[11.5px] font-extrabold text-[#18181B] group-hover:text-[#D33401] shrink-0 transition-colors">
+                          <span>View Menu</span>
+                          <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
                         </span>
                       </div>
                     </div>
@@ -1067,100 +1451,58 @@ export default function LandingPage({
           )}
         </section>
 
-        {/* Compact Responsive 2x2 / 4-col Value Bento */}
-        <section className="flex flex-col gap-3">
-          <div className="px-0.5">
-            <h3 className="text-sm sm:text-base font-black text-[#18181B] tracking-tight">
-              Why diners prefer MenzaOrder
-            </h3>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <div className="bg-white rounded-2xl border border-[#EAE5DC] p-4 sm:p-5 flex flex-col gap-2 shadow-2xs">
-              <div className="w-9 h-9 rounded-xl bg-[#FFF1EC] text-[#D33401] flex items-center justify-center">
-                <Tag className="w-4 h-4" />
-              </div>
-              <h4 className="text-sm font-extrabold text-[#18181B]">Real Menu Prices</h4>
-              <p className="text-xs text-slate-500 leading-relaxed">
-                Pay printed restaurant rates — zero 30% app markups.
-              </p>
+        {/* Dark Espresso Hospitality Partner Callout */}
+        <section className="rounded-[26px] bg-[#1C1917] text-white p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5 shadow-[0_18px_40px_-15px_rgba(24,24,27,0.35)]">
+          <div className="flex items-start sm:items-center gap-4 min-w-0">
+            <div className="w-12 h-12 rounded-2xl bg-[#D33401]/20 border border-[#D33401]/40 flex items-center justify-center text-[#FF7A50] shrink-0">
+              <Store className="w-6 h-6" />
             </div>
-
-            <div className="bg-white rounded-2xl border border-[#EAE5DC] p-4 sm:p-5 flex flex-col gap-2 shadow-2xs">
-              <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-                <Clock className="w-4 h-4" />
-              </div>
-              <h4 className="text-sm font-extrabold text-[#18181B]">Live Kitchen Sync</h4>
-              <p className="text-xs text-slate-500 leading-relaxed">
-                Real-time preparation updates directly from the chef.
-              </p>
-            </div>
-
-            <div className="bg-white rounded-2xl border border-[#EAE5DC] p-4 sm:p-5 flex flex-col gap-2 shadow-2xs">
-              <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                <ShieldCheck className="w-4 h-4" />
-              </div>
-              <h4 className="text-sm font-extrabold text-[#18181B]">Secure Online Checkout</h4>
-              <p className="text-xs text-slate-500 leading-relaxed">
-                Fast, verified UPI, card, and NetBanking payments via Razorpay &amp; Cashfree.
-              </p>
-            </div>
-
-            <div className="bg-white rounded-2xl border border-[#EAE5DC] p-4 sm:p-5 flex flex-col gap-2 shadow-2xs">
-              <div className="w-9 h-9 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
-                <Receipt className="w-4 h-4" />
-              </div>
-              <h4 className="text-sm font-extrabold text-[#18181B]">5% Delivery GST</h4>
-              <p className="text-xs text-slate-500 leading-relaxed">
-                Self-delivery saves you 18% aggregator delivery tax.
+            <div className="min-w-0 space-y-1">
+              <span className="inline-block text-[10.5px] font-extrabold uppercase tracking-widest text-[#FF8A65]">
+                For Restaurants &amp; Cafes
+              </span>
+              <h3 className="text-base sm:text-lg font-black tracking-tight text-white">
+                Launch 0%-commission QR dining &amp; direct delivery
+              </h3>
+              <p className="text-xs text-stone-400 leading-relaxed max-w-xl">
+                Keep 100% of your margins with live kitchen sync, Razorpay &amp; Cashfree instant payouts, and single store-controlled delivery zones.
               </p>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={handlePartnerContact}
+            className="h-11 px-5 rounded-xl bg-[#D33401] hover:bg-[#E24410] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 shrink-0 transition-colors cursor-pointer shadow-sm"
+          >
+            <span>Partner With Menza</span>
+            <ChevronRight className="w-4 h-4" />
+          </button>
         </section>
 
-        {/* Partner Callout */}
-        <button
-          type="button"
-          onClick={handlePartnerContact}
-          className="w-full text-left bg-white hover:bg-[#FFFDFB] border border-[#EAE5DC] hover:border-[#D33401]/40 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-4 transition-all cursor-pointer shadow-xs"
-        >
-          <div className="flex items-center gap-3.5 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-[#FFF1EC] border border-[#FFD8CB] flex items-center justify-center text-[#D33401] shrink-0">
-              <Store className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-sm font-extrabold text-[#18181B]">Own a restaurant or cafe?</p>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Launch 0%-commission QR dining &amp; direct delivery
-              </p>
-            </div>
-          </div>
-          <span className="flex items-center gap-1 bg-[#FFF1EC] text-[#D33401] border border-[#FFD8CB] px-3.5 py-2 rounded-xl text-xs font-extrabold shrink-0">
-            <span>Partner</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-          </span>
-        </button>
-
-        <footer className="pt-2 pb-4 border-t border-[#EAE5DC]/70 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-400">
-          <span>© 2026 MenzaOrder · Direct Restaurant Tech</span>
-          <span>Zero Commission QR Dining &amp; Self-Delivery</span>
+        <footer className="pt-2 pb-4 border-t border-black/[0.06] flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-stone-400">
+          <span>© 2026 MenzaOrder · Direct Restaurant Ordering &amp; Live Kitchen Tech</span>
+          <span>Real Menu Prices · Zero Aggregator Commissions</span>
         </footer>
       </main>
 
-      {/* Mobile Thumb-Zone Sticky Bottom Dock */}
-      <div
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#EAE5DC] px-4 pt-3 shadow-[0_-4px_16px_rgba(0,0,0,0.08)]"
-        style={{ paddingBottom: 'max(14px, env(safe-area-inset-bottom, 14px))' }}
-      >
-        <button
-          type="button"
-          onClick={onOpenScanner}
-          style={{ backgroundColor: currentMode.accentHex }}
-          className="w-full h-12 rounded-2xl text-white font-extrabold text-sm flex items-center justify-center gap-2.5 shadow-md active:scale-[0.98] transition-all cursor-pointer"
+      {/* Standalone Mobile Thumb-Zone Dock (hidden when global MobileBottomDock wraps LandingPage) */}
+      {!hideTopHeader && (
+        <div
+          className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-black/[0.07] px-4 pt-3 shadow-[0_-4px_16px_rgba(0,0,0,0.08)]"
+          style={{ paddingBottom: 'max(14px, env(safe-area-inset-bottom, 14px))' }}
         >
-          <Camera className="w-5 h-5" />
-          <span>{currentMode.ctaLabel}</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={handleModeCtaClick}
+            style={{ backgroundColor: currentMode.accentHex }}
+            className="w-full h-12 rounded-2xl text-white font-extrabold text-sm flex items-center justify-center gap-2.5 shadow-md active:scale-[0.98] transition-all cursor-pointer"
+          >
+            {selectedMode === 'dinein' ? <Camera className="w-5 h-5" /> : <ArrowRight className="w-5 h-5" />}
+            <span>{currentMode.ctaLabel}</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
