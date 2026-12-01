@@ -95,7 +95,7 @@ export interface CallWaiterModalProps {
   catalog?: Catalog | null;
   initialRequestType?: string;
   onCallWaiter?: (requestType: string, customNote: string) => Promise<any> | any;
-  onRequestBill?: () => Promise<any> | any;
+  onRequestBill?: (customNote?: string) => Promise<any> | any;
   openScanner?: () => void;
 }
 
@@ -179,7 +179,7 @@ export default function CallWaiterModal({
     try {
       let result: any = null;
       if (selectedType === 'REQUEST_BILL' && typeof onRequestBill === 'function') {
-        result = await onRequestBill();
+        result = await onRequestBill(customNote.trim());
       } else if (typeof onCallWaiter === 'function') {
         result = await onCallWaiter(selectedType, customNote.trim());
       }

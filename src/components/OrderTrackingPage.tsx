@@ -564,19 +564,23 @@ export default function OrderTrackingPage({
           </div>
           <h2 className="text-lg font-bold text-slate-900 mb-1">Invoice Record Not Found</h2>
           <p className="text-xs text-slate-600 mb-6 leading-relaxed">
-            Unable to retrieve billing record for Order #{cleanOrderId}. You can preview our sample tax invoice below.
+            Unable to retrieve billing record for Order #{cleanOrderId}. Please verify your order ID or try again.
           </p>
           <div className="flex flex-col gap-2.5">
-            <button
-              onClick={() => {
-                setOrder(DEMO_ORDER);
-                setError(null);
-                showToast('Displaying sample GST tax invoice');
-              }}
-              className="w-full py-3 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-lg transition text-xs cursor-pointer flex items-center justify-center gap-2"
-            >
-              <Eye className="w-4 h-4 text-emerald-400" /> View Sample Professional Bill
-            </button>
+            {(import.meta.env.DEV ||
+              (typeof window !== 'undefined' &&
+                new URLSearchParams(window.location.search).get('demo') === '1')) && (
+              <button
+                onClick={() => {
+                  setOrder(DEMO_ORDER);
+                  setError(null);
+                  showToast('Displaying sample GST tax invoice');
+                }}
+                className="w-full py-3 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-lg transition text-xs cursor-pointer flex items-center justify-center gap-2"
+              >
+                <Eye className="w-4 h-4 text-emerald-400" /> View Sample Professional Bill
+              </button>
+            )}
             <button
               onClick={() => loadOrder(true)}
               className="w-full py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg transition text-xs cursor-pointer flex items-center justify-center gap-2 border border-slate-300"
@@ -848,7 +852,10 @@ export default function OrderTrackingPage({
                     <div className="flex justify-between">
                       <span className="text-slate-500 font-medium">Customer Mobile:</span>
                       <span className="text-slate-800">
-                        {activeOrderData.customerPhone || activeOrderData.mobileNumber || '+91 98765 43210'}
+                        {activeOrderData.customerPhone ||
+                          activeOrderData.mobileNumber ||
+                          activeOrderData.maskedMobileNumber ||
+                          'N/A'}
                       </span>
                     </div>
                     <div className="flex justify-between">
@@ -976,7 +983,11 @@ export default function OrderTrackingPage({
                   
                   <div className="pt-2 border-t border-slate-200 text-[11px] space-y-0.5 text-slate-500">
                     <p>• Goods & food items once sold/served cannot be exchanged or returned.</p>
-                    <p>• Subject to local municipal and Bengaluru jurisdiction.</p>
+                    <p>
+                      • Subject to{' '}
+                      {activeOrderData.city ? `${activeOrderData.city} local ` : 'local municipal '}
+                      jurisdiction.
+                    </p>
                     <p className="font-medium text-slate-600">
                       {hasGstBifurcation
                         ? 'This is a certified computer-generated tax invoice under CGST Act, 2017.'
@@ -1086,12 +1097,19 @@ export default function OrderTrackingPage({
 
                 {/* Settlement Badge */}
                 <div className="border-2 border-slate-800 bg-slate-50 px-4 py-2 rounded-lg text-center sm:text-right space-y-0.5">
-                  <div className="flex items-center justify-center sm:justify-end gap-1.5 text-emerald-700 font-black">
+                  <div
+                    className={`flex items-center justify-center sm:justify-end gap-1.5 font-black ${
+                      isPaid ? 'text-emerald-700' : 'text-amber-700'
+                    }`}
+                  >
                     <CheckCheck className="w-4 h-4" />
-                    <span>SETTLED IN FULL</span>
+                    <span>{isPaid ? 'SETTLED IN FULL' : 'PAYMENT PENDING'}</span>
                   </div>
                   <p className="text-[11px] text-slate-600">
-                    Payment Mode: <strong className="text-slate-900 uppercase">{paymentMode || (isPaid ? 'CASH' : 'PENDING')}</strong>
+                    Payment Mode:{' '}
+                    <strong className="text-slate-900 uppercase">
+                      {paymentMode || (isPaid ? 'PAID' : 'PENDING')}
+                    </strong>
                   </p>
                 </div>
 
@@ -1111,7 +1129,8 @@ export default function OrderTrackingPage({
                     Need extra desserts, beverages, or breads?
                   </h4>
                   <p className="text-xs text-slate-500">
-                    Add items directly to your bill for {activeOrderData.tableName || 'Table 04'}
+                    Add items directly to your order
+                    {activeOrderData.tableName ? ` for ${activeOrderData.tableName}` : ''}
                   </p>
                 </div>
                 <button

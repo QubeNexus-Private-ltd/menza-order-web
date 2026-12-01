@@ -1164,8 +1164,11 @@ export const getCachedMenuCatalog = (encryptedRestaurantId) => {
   return null;
 };
 
+export const getCatalog = (encryptedRestaurantId, tableId = null) =>
+  getMenuCatalogByEncryptedId(encryptedRestaurantId, tableId);
+
 export const getMenuCatalogByEncryptedId =
-  async (encryptedRestaurantId) => {
+  async (encryptedRestaurantId, tableId = null) => {
     const cleanEncId = (encryptedRestaurantId || '')
       .trim()
       .replace(/[.,;:\s]+$/, '');
@@ -1174,13 +1177,12 @@ export const getMenuCatalogByEncryptedId =
     let catalogData = null;
     let decryptedRestId = null;
 
-    // 1. Try public store menu endpoint with query parameter 'r'
+    // 1. Try public store menu endpoint with query parameter 'r' (and optional table token 't')
     try {
-      const pubRes = await api.get(
-        `/api/public/store/menu?r=${encodeURIComponent(
-          cleanEncId
-        )}`
-      );
+      const menuUrl = tableId
+        ? `/api/public/store/menu?r=${encodeURIComponent(cleanEncId)}&t=${encodeURIComponent(String(tableId))}`
+        : `/api/public/store/menu?r=${encodeURIComponent(cleanEncId)}`;
+      const pubRes = await api.get(menuUrl);
       const rawPubData = pubRes?.data?.data || pubRes?.data;
       if (
         rawPubData &&
@@ -1259,27 +1261,9 @@ export const getMenuCatalogByEncryptedId =
       }
     }
 
-    // 4. Fallback for storefront QR session tokens (mzs_ / mzt_)
-    // If backend session token resolution fails or token has expired,
-    // gracefully load the active default restaurant (Restaurant #1 "Menza prod test")
-    if (!catalogData && (cleanEncId.startsWith('mzs_') || cleanEncId.startsWith('mzt_'))) {
-      try {
-        const defaultEnc = KNOWN_ENCRYPTED_IDS[1] || 'uqQTzsGyDJy4_TBVeYXCfg';
-        const res = await api.get(`/api/MenuCatalog/encrypted/${defaultEnc}`);
-        const resData = res?.data?.data || res?.data;
-        if (resData && (resData.restaurantId || (Array.isArray(resData.items) && resData.items.length > 0))) {
-          decryptedRestId = resData.restaurantId || 1;
-          catalogData = resData;
-          console.log('✅ Resolved storefront session token to default restaurant catalog (Restaurant #1)');
-        }
-      } catch (defErr) {
-        console.log('Default catalog fallback failed:', defErr?.message);
-      }
-    }
-
-    // 5. Cached catalog fallback
+    // 4. Cached catalog fallback (only for exact matching restaurant token)
     if (!catalogData || !Array.isArray(catalogData.items) || catalogData.items.length === 0) {
-      const cached = getCachedMenuCatalog(cleanEncId) || getCachedMenuCatalog('1');
+      const cached = getCachedMenuCatalog(cleanEncId);
       if (cached) {
         catalogData = cached;
         decryptedRestId = cached.restaurantId || decryptedRestId || decryptRestaurantId(cleanEncId);

@@ -10,7 +10,7 @@
   --color-primary: #D33401;
   --color-primary-dark: #b82d01;
   --color-primary-light: #FFF1EC;
-  --color-bg: #FBF9F9;
+  --color-bg: #FAF7F2;
   --color-surface: #FFFFFF;
   --color-text-main: #1B1C1C;
   --color-text-muted: #747878;
@@ -230,5 +230,21 @@ input[type="search"]:focus {
   .header-btn-label {
     display: inline-block !important;
   }
+}
+
+/* Smooth horizontal shimmer for editorial skeletons */
+@keyframes menzaShimmer {
+  0% {
+    background-position: -400px 0;
+  }
+  100% {
+    background-position: 400px 0;
+  }
+}
+
+.menza-shimmer {
+  background: linear-gradient(90deg, #f3efe8 0%, #faf7f2 50%, #f3efe8 100%);
+  background-size: 800px 100%;
+  animation: menzaShimmer 1.4s ease-in-out infinite;
 }
 
