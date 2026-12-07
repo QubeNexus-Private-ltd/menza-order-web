@@ -77,7 +77,28 @@ export interface Order {
   deliveryAddress?: string | null;
   deliveryFee?: number;
   deliveryGstAmount?: number;
+  deliveryCgstAmount?: number;
+  deliverySgstAmount?: number;
+  deliveryIgstAmount?: number;
+  deliveryGstPercentage?: number;
   platformFee?: number;
+  platformFeeGstAmount?: number;
+  platformFeeCgstAmount?: number;
+  platformFeeSgstAmount?: number;
+  platformFeeIgstAmount?: number;
+  platformFeeGstPercentage?: number;
+  collectorType?: 'PLATFORM_ECO' | 'RESTAURANT_DIRECT' | string;
+  isEcoSection95?: boolean;
+  ecoGstNumber?: string | null;
+  placeOfSupplyStateCode?: string | null;
+  invoiceNumber?: string | null;
+  foodInvoiceNumber?: string | null;
+  platformInvoiceNumber?: string | null;
+  platformLegalName?: string | null;
+  platformGstin?: string | null;
+  platformStateCode?: string | null;
+  platformStateName?: string | null;
+  platformAddress?: string | null;
   fssaiNumber?: string | null;
   stateCode?: string | null;
   orderStatus?: string;
@@ -151,6 +172,17 @@ export interface Catalog {
   cgstPercentage?: number;
   sgstPercentage?: number;
   hasGst?: boolean;
+  chargeEcoFoodGstOnUnregisteredDelivery?: boolean;
+  ecoFoodCgstPercentage?: number;
+  ecoFoodSgstPercentage?: number;
+  deliveryFeeGstPercentage?: number;
+  deliveryPlatformFeeAmount?: number;
+  platformFeeGstPercentage?: number;
+  platformLegalName?: string | null;
+  platformGstin?: string | null;
+  platformStateCode?: string | null;
+  platformStateName?: string | null;
+  platformAddress?: string | null;
   logoUrl?: string;
   imageUrl?: string;
   bannerImageUrl?: string;
@@ -182,6 +214,14 @@ export interface Catalog {
   bankerAccountHolderName?: string;
   upiId?: string;
   [key: string]: any;
+}
+
+export interface NearbyCuisineOption {
+  label: string;
+  query: string;
+  slug: string;
+  storeCount: number;
+  imageUrl?: string | null;
 }
 
 export interface NearbyRestaurantCard {
@@ -239,8 +279,27 @@ export interface DeliveryServiceabilityResponse {
   estimatedRoadDistanceKm: number;
   maxRadiusKm: number;
   deliveryFee: number;
+  deliveryPerKmRate?: number;
   deliveryGstAmount: number;
+  deliveryCgstAmount?: number;
+  deliverySgstAmount?: number;
+  deliveryIgstAmount?: number;
+  deliveryGstPercentage?: number;
   platformFee: number;
+  platformFeeGstAmount?: number;
+  platformFeeCgstAmount?: number;
+  platformFeeSgstAmount?: number;
+  platformFeeIgstAmount?: number;
+  platformFeeGstPercentage?: number;
+  isInterState?: boolean;
+  placeOfSupplyStateCode?: string | null;
+  chargeEcoFoodGstOnUnregisteredDelivery?: boolean;
+  ecoFoodCgstPercentage?: number;
+  ecoFoodSgstPercentage?: number;
+  platformLegalName?: string | null;
+  platformGstin?: string | null;
+  platformStateCode?: string | null;
+  platformStateName?: string | null;
   minDeliveryOrderAmount: number;
   minOrderShortfall: number;
   reason?: string | null;

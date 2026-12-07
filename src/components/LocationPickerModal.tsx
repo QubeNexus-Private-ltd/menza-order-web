@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { LocateFixed, MapPin, Navigation, X, Loader2, Check } from 'lucide-react';
+import { Briefcase, Home, LocateFixed, MapPin, Navigation, X, Loader2, Check } from 'lucide-react';
 import DeliveryLocationMap from './DeliveryLocationMap';
 import { useMarketplace } from '../context/MarketplaceContext';
+import * as api from '../services/api';
 import { parseNominatimReverseResponse } from '@shared/locationUtils';
 
 interface LocationPickerModalProps {
@@ -12,13 +13,21 @@ interface LocationPickerModalProps {
 const DEFAULT_PIN = { lat: 12.9716, lng: 77.5946 };
 
 export default function LocationPickerModal({ isOpen, onClose }: LocationPickerModalProps) {
-  const { customerLocation, setCustomerLocation, showToast } = useMarketplace();
+  const {
+    savedCustomer,
+    selectedDeliveryAddress,
+    setSelectedDeliveryAddress,
+    customerLocation,
+    setCustomerLocation,
+    showToast,
+  } = useMarketplace();
   const [lat, setLat] = useState<number>(customerLocation?.lat ?? DEFAULT_PIN.lat);
   const [lng, setLng] = useState<number>(customerLocation?.lng ?? DEFAULT_PIN.lng);
   const [resolvedLabel, setResolvedLabel] = useState<string>(customerLocation?.label || '');
   const [resolvedCity, setResolvedCity] = useState<string>(customerLocation?.city || '');
   const [resolving, setResolving] = useState(false);
   const [detectingGps, setDetectingGps] = useState(false);
+  const [savedAddresses, setSavedAddresses] = useState<any[]>([]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -27,12 +36,24 @@ export default function LocationPickerModal({ isOpen, onClose }: LocationPickerM
     setResolvedLabel(customerLocation?.label || '');
     setResolvedCity(customerLocation?.city || '');
 
+    const cleanPhone = api.sanitizeIndianMobile(
+      savedCustomer?.mobileNumber || savedCustomer?.mobile || ''
+    );
+    if (cleanPhone) {
+      api
+        .getCustomerDeliveryAddresses(cleanPhone)
+        .then((res) => setSavedAddresses(Array.isArray(res) ? res : []))
+        .catch(() => setSavedAddresses([]));
+    } else {
+      setSavedAddresses([]);
+    }
+
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, customerLocation, onClose]);
+  }, [isOpen, customerLocation, savedCustomer?.mobileNumber, savedCustomer?.mobile, onClose]);
 
   const reverseLookup = async (nextLat: number, nextLng: number) => {
     setResolving(true);
@@ -114,7 +135,68 @@ export default function LocationPickerModal({ isOpen, onClose }: LocationPickerM
           </button>
         </div>
 
-        <div className="p-4 sm:p-5 space-y-3">
+        <div className="p-4 sm:p-5 space-y-3 max-h-[82vh] overflow-y-auto">
+          {savedAddresses.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-black uppercase tracking-wider text-[#747878]">
+                Your Saved Addresses
+              </div>
+              <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+                {savedAddresses.map((addr: any) => {
+                  const isActive = Number(selectedDeliveryAddress?.id) === Number(addr.id);
+                  const lower = String(addr.label || '').toLowerCase();
+                  const AddrIcon = lower.includes('home')
+                    ? Home
+                    : lower.includes('work') || lower.includes('office')
+                    ? Briefcase
+                    : MapPin;
+                  const shortLine =
+                    addr.formattedAddress ||
+                    addr.fullAddress ||
+                    [addr.houseFlatFloor, addr.city].filter(Boolean).join(', ');
+                  return (
+                    <button
+                      key={addr.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedDeliveryAddress(addr);
+                        const nextLat = Number(addr.latitude);
+                        const nextLng = Number(addr.longitude);
+                        if (Number.isFinite(nextLat) && Number.isFinite(nextLng) && nextLat !== 0) {
+                          setCustomerLocation({
+                            lat: nextLat,
+                            lng: nextLng,
+                            label: shortLine || addr.label || 'Saved Address',
+                            city: addr.city || undefined,
+                          });
+                        }
+                        showToast(`Delivering to ${addr.label || 'Saved Address'}`, 'success');
+                        onClose();
+                      }}
+                      className={`shrink-0 max-w-[230px] rounded-xl border px-3 py-2 text-left flex items-center gap-2 transition-colors cursor-pointer ${
+                        isActive
+                          ? 'border-[#D33401] bg-[#FFF7F4]'
+                          : 'border-[#EAE5DC] bg-[#FAF7F2] hover:bg-white'
+                      }`}
+                    >
+                      <AddrIcon
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          isActive ? 'text-[#D33401]' : 'text-[#52525B]'
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-extrabold text-[#18181B] truncate">
+                          {addr.label || 'Saved'}
+                        </div>
+                        <div className="text-[10px] text-[#747878] truncate">{shortLine}</div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"

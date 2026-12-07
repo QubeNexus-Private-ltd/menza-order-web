@@ -56,6 +56,8 @@ interface MarketplaceContextValue {
   // Location & Customer Auth
   customerLocation: CustomerLocationState | null;
   setCustomerLocation: (loc: CustomerLocationState | null, persist?: boolean) => void;
+  selectedDeliveryAddress: any | null;
+  setSelectedDeliveryAddress: (addr: any | null) => void;
   savedCustomer: any;
   setSavedCustomerState: (cust: any) => void;
   logoutCustomer: () => void;
@@ -112,8 +114,6 @@ interface MarketplaceContextValue {
   setWaiterOpen: (open: boolean) => void;
   locationModalOpen: boolean;
   setLocationModalOpen: (open: boolean) => void;
-  authModalOpen: boolean;
-  setAuthModalOpen: (open: boolean) => void;
   cartDrawerOpen: boolean;
   setCartDrawerOpen: (open: boolean) => void;
   handleCallWaiter: (note?: string, type?: string) => Promise<void>;
@@ -130,6 +130,14 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const [customerLocation, setCustomerLocationState] = useState<CustomerLocationState | null>(() =>
     api.getLastCustomerLocation()
   );
+  const [selectedDeliveryAddress, setSelectedDeliveryAddressState] = useState<any | null>(() => {
+    try {
+      const raw = sessionStorage.getItem('menza_selected_delivery_address');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
   const [savedCustomer, setSavedCustomerState] = useState<any>(() => api.getSavedCustomer());
 
   // Storefront state
@@ -155,7 +163,6 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const [scannerOpen, setScannerOpen] = useState(false);
   const [waiterOpen, setWaiterOpen] = useState(false);
   const [locationModalOpen, setLocationModalOpen] = useState(false);
-  const [authModalOpen, setAuthModalOpen] = useState(false);
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -194,11 +201,23 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     []
   );
 
+  const setSelectedDeliveryAddress = useCallback((addr: any | null) => {
+    setSelectedDeliveryAddressState(addr);
+    try {
+      if (addr) {
+        sessionStorage.setItem('menza_selected_delivery_address', JSON.stringify(addr));
+      } else {
+        sessionStorage.removeItem('menza_selected_delivery_address');
+      }
+    } catch {}
+  }, []);
+
   const logoutCustomer = useCallback(() => {
     api.clearCustomerAuth();
     setSavedCustomerState(null);
+    setSelectedDeliveryAddress(null);
     showToast('Signed out from your account.', 'info');
-  }, [showToast]);
+  }, [showToast, setSelectedDeliveryAddress]);
 
   const syncCartState = useCallback((updatedCart: any) => {
     if (!updatedCart) {
@@ -514,9 +533,11 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   const refreshOrdersList = useCallback(async () => {
     try {
-      const phone = savedCustomer?.mobileNumber || '';
-      const serverOrders = phone && catalogRef.current?.restaurantId
-        ? await api.getRestaurantOrders(catalogRef.current.restaurantId, phone)
+      const phone = api.sanitizeIndianMobile(
+        savedCustomer?.mobileNumber || savedCustomer?.mobile || ''
+      );
+      const serverOrders = phone
+        ? await api.getRestaurantOrders(catalogRef.current?.restaurantId || null, phone)
         : await api.getMyOrders();
       const local = api.getLocalOrders();
       const byId = new Map<number, Order>();
@@ -542,7 +563,13 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     } catch {
       setLocalOrders(api.getLocalOrders());
     }
-  }, [savedCustomer?.mobileNumber]);
+  }, [savedCustomer?.mobileNumber, savedCustomer?.mobile]);
+
+  useEffect(() => {
+    if (savedCustomer?.mobileNumber || savedCustomer?.mobile) {
+      void refreshOrdersList();
+    }
+  }, [savedCustomer?.mobileNumber, savedCustomer?.mobile, refreshOrdersList]);
 
   const setActiveOrderState = useCallback((order: Order | null) => {
     setActiveOrder(order);
@@ -802,6 +829,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         setPreferredOrderMode,
         customerLocation,
         setCustomerLocation,
+        selectedDeliveryAddress,
+        setSelectedDeliveryAddress,
         savedCustomer,
         setSavedCustomerState,
         logoutCustomer,
@@ -837,8 +866,6 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         setWaiterOpen,
         locationModalOpen,
         setLocationModalOpen,
-        authModalOpen,
-        setAuthModalOpen,
         cartDrawerOpen,
         setCartDrawerOpen,
         handleCallWaiter,

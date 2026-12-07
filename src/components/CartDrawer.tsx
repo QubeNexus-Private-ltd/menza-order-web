@@ -1,12 +1,12 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
+  MessageSquareText,
   Minus,
   Plus,
   ShoppingBag,
   Trash2,
-  Truck,
   X,
 } from 'lucide-react';
 import { useMarketplace } from '../context/MarketplaceContext';
@@ -15,6 +15,8 @@ import {
   getCartLineKey,
   getItemEffectiveUnitPrice,
 } from '@shared/cartUtils';
+
+const ORDER_REMARKS_KEY = 'menza_order_remarks';
 
 export default function CartDrawer() {
   const navigate = useNavigate();
@@ -29,14 +31,36 @@ export default function CartDrawer() {
     clearCart,
   } = useMarketplace();
 
+  const [orderNotes, setOrderNotes] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem(ORDER_REMARKS_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [showNoteInput, setShowNoteInput] = useState(false);
+
   useEffect(() => {
     if (!cartDrawerOpen) return;
+    try {
+      const saved = sessionStorage.getItem(ORDER_REMARKS_KEY) || '';
+      setOrderNotes(saved);
+      if (saved.trim()) setShowNoteInput(true);
+    } catch {}
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setCartDrawerOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [cartDrawerOpen, setCartDrawerOpen]);
+
+  const handleNotesChange = (val: string) => {
+    setOrderNotes(val);
+    try {
+      if (val.trim()) sessionStorage.setItem(ORDER_REMARKS_KEY, val);
+      else sessionStorage.removeItem(ORDER_REMARKS_KEY);
+    } catch {}
+  };
 
   if (!cartDrawerOpen) return null;
 
@@ -97,23 +121,6 @@ export default function CartDrawer() {
             </button>
           </div>
         </div>
-
-        {/* Free delivery progress banner */}
-        {cartItems.length > 0 && summary.freeDeliveryAbove > 0 && orderTypeId === 3 && (
-          <div className="px-5 py-2.5 bg-blue-50 border-b border-blue-100 text-xs text-blue-800 flex items-center gap-2">
-            <Truck className="w-4 h-4 shrink-0 text-blue-600" />
-            {summary.amountToFreeDelivery > 0 ? (
-              <span>
-                Add <strong>₹{summary.amountToFreeDelivery.toFixed(0)}</strong> more for{' '}
-                <strong>FREE delivery</strong>
-              </span>
-            ) : (
-              <span className="font-bold text-emerald-700">
-                You unlocked FREE delivery on this order!
-              </span>
-            )}
-          </div>
-        )}
 
         {/* Line items */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
@@ -221,29 +228,32 @@ export default function CartDrawer() {
             className="border-t border-[#EAE5DC] bg-white px-5 py-4 space-y-3"
             style={{ paddingBottom: 'max(16px, var(--safe-bottom, 16px))' }}
           >
+            {!showNoteInput ? (
+              <button
+                type="button"
+                onClick={() => setShowNoteInput(true)}
+                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#52525B] hover:text-[#D33401] cursor-pointer"
+              >
+                <MessageSquareText className="w-3.5 h-3.5 text-[#D33401]" />
+                <span>Add kitchen / cooking note (optional)</span>
+              </button>
+            ) : (
+              <input
+                type="text"
+                maxLength={150}
+                value={orderNotes}
+                onChange={(e) => handleNotesChange(e.target.value)}
+                placeholder="Kitchen note (e.g. less spicy, extra chutney)..."
+                className="w-full h-9 rounded-xl border border-[#E0DDD8] bg-[#FAF7F2] px-3 text-base sm:text-xs text-[#18181B] placeholder:text-[#9CA3AF] focus:border-[#D33401] focus:bg-white focus:outline-none"
+              />
+            )}
+
             <div className="space-y-1 text-xs">
-              <div className="flex justify-between text-[#52525B]">
-                <span>Item Subtotal</span>
-                <span className="font-bold text-[#18181B]">₹{summary.subTotal.toFixed(2)}</span>
-              </div>
-              {summary.taxAmount > 0 && (
-                <div className="flex justify-between text-[#52525B]">
-                  <span>Est. Taxes</span>
-                  <span className="font-bold text-[#18181B]">₹{summary.taxAmount.toFixed(2)}</span>
-                </div>
-              )}
-              <div className="flex justify-between text-sm font-black text-[#18181B] pt-1 border-t border-[#F2EEE8]">
-                <span>Estimated Total</span>
-                <span>₹{summary.grandTotal.toFixed(2)}</span>
+              <div className="flex justify-between text-sm font-black text-[#18181B]">
+                <span>Items Total ({summary.itemCount})</span>
+                <span>₹{summary.subTotal.toFixed(2)}</span>
               </div>
             </div>
-
-            {summary.shortfallForMinOrder > 0 && (
-              <div className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-                Add ₹{summary.shortfallForMinOrder.toFixed(0)} more to meet the ₹
-                {summary.minDeliveryOrderAmount} delivery minimum.
-              </div>
-            )}
 
             <div className="flex gap-2">
               <button
@@ -260,11 +270,11 @@ export default function CartDrawer() {
                 type="button"
                 onClick={() => {
                   setCartDrawerOpen(false);
-                  navigate('/checkout');
+                  navigate(isTableOrder ? '/checkout' : '/delivery');
                 }}
                 className="flex-1 py-3 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer"
               >
-                <span>Proceed to Checkout</span>
+                <span>{isTableOrder ? 'Proceed to Checkout' : 'Continue'}</span>
                 <ArrowRight className="w-4 h-4 text-white" />
               </button>
             </div>

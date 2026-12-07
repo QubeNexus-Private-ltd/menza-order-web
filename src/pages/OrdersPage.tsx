@@ -25,7 +25,6 @@ export default function OrdersPage() {
     refreshOrdersList,
     reorderItems,
     savedCustomer,
-    setAuthModalOpen,
   } = useMarketplace();
   const [tab, setTab] = useState<'active' | 'past'>('active');
   const [refreshing, setRefreshing] = useState(false);
@@ -70,10 +69,10 @@ export default function OrdersPage() {
   };
 
   return (
-    <div className="max-w-4xl mx-auto px-3 sm:px-6 py-6 space-y-5">
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-5 sm:py-7 pb-28 md:pb-12 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-black text-[#18181B]">Your Orders</h1>
+          <h1 className="text-lg sm:text-xl font-black text-[#18181B]">Your Orders</h1>
           <p className="text-xs text-[#747878]">
             {savedCustomer?.mobileNumber
               ? `Showing orders linked to +91 ${savedCustomer.mobileNumber}`
@@ -81,15 +80,18 @@ export default function OrdersPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {!savedCustomer && (
-            <button
-              type="button"
-              onClick={() => setAuthModalOpen(true)}
-              className="px-3.5 py-2 rounded-xl border border-[#E0DDD8] bg-white text-xs font-bold text-[#18181B] hover:bg-[#FAF7F2] cursor-pointer"
+            <Link
+              to="/signin"
+              state={{
+                returnTo: '/orders',
+                reason: 'Sign in with mobile OTP to sync your past and active orders.',
+              }}
+              className="px-3.5 py-2 rounded-xl border border-[#E0DDD8] bg-white text-xs font-bold text-[#18181B] hover:bg-[#FAF7F2] no-underline"
             >
-              Sign In to Sync All Orders
-            </button>
+              Sign In to Sync Orders
+            </Link>
           )}
           <button
             type="button"
@@ -193,17 +195,17 @@ export default function OrdersPage() {
                   </p>
                 )}
 
-                <div className="pt-2 border-t border-[#F2EEE8] flex flex-wrap items-center justify-between gap-3">
-                  <div className="text-sm font-black text-[#18181B]">
+                <div className="pt-3 border-t border-[#F2EEE8] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-sm font-black text-[#18181B] tabular-nums">
                     Total: ₹{Number(ord.totalAmount || ord.orderAmount || 0).toFixed(2)}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
                     {items.length > 0 && (
                       <button
                         type="button"
                         onClick={() => void reorderItems(ord)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#D33401]/40 text-xs font-extrabold text-[#D33401] hover:bg-[#FFF1EC] cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#D33401]/40 text-xs font-extrabold text-[#D33401] hover:bg-[#FFF1EC] cursor-pointer"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                         <span>Buy Again</span>
@@ -213,7 +215,7 @@ export default function OrdersPage() {
                     <button
                       type="button"
                       onClick={() => navigate(`/bill/${orderId}`)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E0DDD8] text-xs font-bold text-[#18181B] hover:bg-[#FAF7F2] cursor-pointer"
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E0DDD8] text-xs font-bold text-[#18181B] hover:bg-[#FAF7F2] cursor-pointer"
                     >
                       <FileText className="w-3.5 h-3.5" />
                       <span>Invoice</span>
@@ -222,7 +224,7 @@ export default function OrdersPage() {
                     <button
                       type="button"
                       onClick={() => navigate(`/track/${orderId}`)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-xs font-extrabold cursor-pointer"
+                      className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-xs font-extrabold cursor-pointer"
                     >
                       <span>{isTerminalOrderStatus(status) ? 'View Summary' : 'Track Live'}</span>
                       {isTerminalOrderStatus(status) ? (

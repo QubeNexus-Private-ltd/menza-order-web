@@ -74,6 +74,8 @@ export function resolveStorePaymentCapabilities(
   isTableOrder: boolean
 ): StorePaymentCapabilities {
   const isDelivery = !isTableOrder && orderTypeId === 3;
+  const isSelfPickup = !isTableOrder && orderTypeId === 2;
+  const isOnlinePrepaidMode = isDelivery || isSelfPickup;
   const hasUpi = Boolean((catalog?.bankerUpiId || catalog?.upiId || '').trim());
   const hasRazorpay = Boolean(
     catalog?.isRazorpayEnabled ||
@@ -84,30 +86,16 @@ export function resolveStorePaymentCapabilities(
   const hasCashfree = Boolean(gatewayConfig?.isCashfree ?? true);
   const hasGateway = hasRazorpay || hasCashfree;
 
-  const isPrepaidTable =
-    Boolean(isTableOrder && (catalog?.dineInPaymentMode === 'PRE_PAID' || catalog?.isPrepaidDineIn));
-
-  const allowCodForDelivery =
-    catalog?.allowCashOnDelivery !== false &&
-    storeOperatingStatus?.allowCashOnDelivery !== false;
-
-  const requireOnlineForDelivery = Boolean(
-    isDelivery &&
-      (catalog?.isPaymentRequiredForDelivery ||
-        storeOperatingStatus?.isPaymentRequiredForDelivery)
-  );
-
-  // Dine-In / Takeaway / Delivery all support Online Payment when gateway or UPI is configured
-  const allowOnlinePayment = Boolean(hasGateway || hasUpi);
-
-  const allowPayAtCounterOrCod = isDelivery
-    ? allowCodForDelivery && !requireOnlineForDelivery
-    : !isPrepaidTable;
+  // Business policy:
+  // - Home Delivery (3) & Self-Pickup (2): Pay Online ONLY.
+  // - Dine-In (1 / table order) & Counter (4): Pay at Counter ONLY (settled directly with restaurant).
+  const allowOnlinePayment = isOnlinePrepaidMode ? Boolean(hasGateway || hasUpi) : false;
+  const allowPayAtCounterOrCod = !isOnlinePrepaidMode;
 
   return {
     allowOnlinePayment,
     allowPayAtCounterOrCod,
-    requireOnlinePayment: isDelivery ? requireOnlineForDelivery || !allowPayAtCounterOrCod : isPrepaidTable,
+    requireOnlinePayment: isOnlinePrepaidMode,
     hasDirectUpi: hasUpi,
     hasRazorpay,
     hasGateway,

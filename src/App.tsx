@@ -8,18 +8,23 @@ import SearchResultsPage from './pages/SearchResultsPage';
 import StorefrontPage from './pages/StorefrontPage';
 import CartPage from './pages/CartPage';
 import CheckoutPage from './pages/CheckoutPage';
+import DeliveryPage from './pages/DeliveryPage';
+import AddressesPage from './pages/AddressesPage';
+import NewAddressPage from './pages/NewAddressPage';
 import OrdersPage from './pages/OrdersPage';
 import ProfilePage from './pages/ProfilePage';
+import SignInPage from './pages/SignInPage';
+import VerifyOtpPage from './pages/VerifyOtpPage';
 import StaffRoutePage from './pages/StaffRoutePage';
 import OrderTrackingPage from './components/OrderTrackingPage';
 import CartDrawer from './components/CartDrawer';
 import MobileBottomDock from './components/MobileBottomDock';
 import LocationPickerModal from './components/LocationPickerModal';
 import ReplaceCartModal from './components/ReplaceCartModal';
-import CustomerAuthModal from './components/CustomerAuthModal';
 import QrScannerModal from './components/QrScannerModal';
 import CallWaiterModal from './components/CallWaiterModal';
 import { parseMenzaQrText } from '@shared/qrUtils';
+import { isValidPaymentCallbackParams } from './utils/platformBridge';
 import * as api from './services/api';
 
 function HomeOrLegacyRoute() {
@@ -32,6 +37,7 @@ function HomeOrLegacyRoute() {
     activeOrder,
     catalogError,
     setScannerOpen,
+    setLocationModalOpen,
     loadRestaurantCatalog,
   } = useMarketplace();
 
@@ -53,6 +59,7 @@ function HomeOrLegacyRoute() {
       onModeChange={(m) => setPreferredOrderMode(m)}
       externalCoords={customerLocation}
       onOpenScanner={() => setScannerOpen(true)}
+      onOpenLocationPicker={() => setLocationModalOpen(true)}
       isInvalidRestaurant={catalogError === 'invalid'}
       activeOrder={activeOrder}
       onTrackOrder={(id) => navigate(`/track/${id}`)}
@@ -131,8 +138,21 @@ function GlobalToast() {
   );
 }
 
+function UpiCallbackRoutePage() {
+  const location = useLocation();
+  if (!isValidPaymentCallbackParams(location.search)) {
+    return <Navigate to="/orders" replace />;
+  }
+  return (
+    <div className="p-12 text-center text-sm font-bold text-[#747878]">
+      Verifying UPI payment...
+    </div>
+  );
+}
+
 function MarketplaceShell() {
   const location = useLocation();
+  const navigate = useNavigate();
   const {
     scannerOpen,
     setScannerOpen,
@@ -140,8 +160,8 @@ function MarketplaceShell() {
     setWaiterOpen,
     locationModalOpen,
     setLocationModalOpen,
-    authModalOpen,
-    setAuthModalOpen,
+    cartDrawerOpen,
+    setCartDrawerOpen,
     loadRestaurantCatalog,
     activeTable,
     catalog,
@@ -149,10 +169,65 @@ function MarketplaceShell() {
     handleRequestBill,
   } = useMarketplace();
 
+  // Coordinate Android WebView hardware back navigation cleanly with open modals and router history.
+  React.useEffect(() => {
+    const handleAndroidBack = () => {
+      if (scannerOpen) {
+        setScannerOpen(false);
+        return true;
+      }
+      if (waiterOpen) {
+        setWaiterOpen(false);
+        return true;
+      }
+      if (locationModalOpen) {
+        setLocationModalOpen(false);
+        return true;
+      }
+      if (cartDrawerOpen) {
+        setCartDrawerOpen(false);
+        return true;
+      }
+      if (location.pathname !== '/') {
+        navigate(-1);
+        return true;
+      }
+      return false;
+    };
+
+    window.handleMenzaAndroidBack = handleAndroidBack;
+    window.MenzaAndroidBridge?.notifyReady?.();
+
+    const onCustomBack = (ev: Event) => {
+      const handled = handleAndroidBack();
+      if (handled && typeof ev.preventDefault === 'function') {
+        ev.preventDefault();
+      }
+    };
+    window.addEventListener('menza:android-back', onCustomBack);
+    return () => {
+      window.removeEventListener('menza:android-back', onCustomBack);
+      if (window.handleMenzaAndroidBack === handleAndroidBack) {
+        delete window.handleMenzaAndroidBack;
+      }
+    };
+  }, [
+    scannerOpen,
+    waiterOpen,
+    locationModalOpen,
+    cartDrawerOpen,
+    location.pathname,
+    navigate,
+    setScannerOpen,
+    setWaiterOpen,
+    setLocationModalOpen,
+    setCartDrawerOpen,
+  ]);
+
   const isStaffRoute = location.pathname.toLowerCase().startsWith('/staff');
 
   return (
-    <div className="min-h-screen bg-[#FAF7F2] text-[#18181B] flex flex-col">
+    <div className="min-h-[100dvh] bg-[#FAF7F2] text-[#191715] flex flex-col">
       {!isStaffRoute && <MarketplaceNavbar />}
 
       <GlobalToast />
@@ -166,14 +241,20 @@ function MarketplaceShell() {
           <Route path="/dinein/:encRestId/:encTableId" element={<StorefrontPage />} />
           <Route path="/dinein/:encRestId" element={<StorefrontPage />} />
           <Route path="/cart" element={<CartPage />} />
+          <Route path="/delivery" element={<DeliveryPage />} />
           <Route path="/checkout" element={<CheckoutPage />} />
+          <Route path="/addresses" element={<AddressesPage />} />
+          <Route path="/addresses/new" element={<NewAddressPage />} />
+          <Route path="/addresses/edit/:addressId" element={<NewAddressPage />} />
+          <Route path="/signin" element={<SignInPage />} />
+          <Route path="/signin/verify" element={<VerifyOtpPage />} />
           <Route path="/orders" element={<OrdersPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/track/:orderId" element={<TrackRoutePage initialTab="tracker" />} />
           <Route path="/bill/:orderId" element={<TrackRoutePage initialTab="receipt" />} />
           <Route path="/invoice/:orderId" element={<TrackRoutePage initialTab="receipt" />} />
           <Route path="/staff" element={<StaffRoutePage />} />
-          <Route path="/upi-callback" element={<div className="p-12 text-center text-sm font-bold text-[#747878]">Verifying UPI payment...</div>} />
+          <Route path="/upi-callback" element={<UpiCallbackRoutePage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </div>
@@ -185,10 +266,6 @@ function MarketplaceShell() {
       <LocationPickerModal
         isOpen={locationModalOpen}
         onClose={() => setLocationModalOpen(false)}
-      />
-      <CustomerAuthModal
-        isOpen={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
       />
       <QrScannerModal
         visible={scannerOpen}

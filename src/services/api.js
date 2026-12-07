@@ -436,6 +436,24 @@ export const generateCustomerOtp = async (
   }
 };
 
+export const isPlaceholderCustomerName = (val) => {
+  const s = String(val || '').trim();
+  if (!s) return true;
+  return /^(guest(\s+\d+)?|customer|valued\s+diner)$/i.test(s);
+};
+
+export const normalizeCustomerAuth = (raw, fallbackMobile = '') => {
+  if (!raw && !fallbackMobile) return null;
+  const cleanMob = sanitizeIndianMobile(raw?.mobileNumber || raw?.mobile || fallbackMobile || '');
+  const cleanName = String(raw?.name || '').trim();
+  return {
+    ...(raw && typeof raw === 'object' ? raw : {}),
+    mobile: cleanMob,
+    mobileNumber: cleanMob,
+    name: cleanName || (cleanMob ? `Guest ${cleanMob.slice(-4)}` : 'Customer'),
+  };
+};
+
 export const verifyCustomerOtpAndLogin = async (
   mobile,
   otpCode,
@@ -463,17 +481,18 @@ export const verifyCustomerOtpAndLogin = async (
       }
     );
 
+    const normalized = normalizeCustomerAuth(res.data, cleanMobile);
     if (res.data?.token) {
       setAuthToken(res.data.token);
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(
           'menza_customer_user',
-          JSON.stringify(res.data)
+          JSON.stringify(normalized)
         );
       }
     }
 
-    return res.data;
+    return normalized;
   } catch (err) {
     if (err.isRateLimited) throw err;
     // Fallback to /api/Auth/Login
@@ -490,17 +509,18 @@ export const verifyCustomerOtpAndLogin = async (
       }
     );
 
+    const normalized = normalizeCustomerAuth(res.data, cleanMobile);
     if (res.data?.token) {
       setAuthToken(res.data.token);
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(
           'menza_customer_user',
-          JSON.stringify(res.data)
+          JSON.stringify(normalized)
         );
       }
     }
 
-    return res.data;
+    return normalized;
   }
 };
 
@@ -508,10 +528,102 @@ export const getSavedCustomer = () => {
   if (typeof localStorage === 'undefined') return null;
   try {
     const raw = localStorage.getItem('menza_customer_user');
-    return raw ? JSON.parse(raw) : null;
+    return raw ? normalizeCustomerAuth(JSON.parse(raw)) : null;
   } catch {
     return null;
   }
+};
+
+export const updateSavedCustomerName = (nextName) => {
+  const cleanName = String(nextName || '').trim();
+  const current = getSavedCustomer();
+  if (!current || !cleanName) return current;
+  const updated = normalizeCustomerAuth({ ...current, name: cleanName }, current.mobileNumber);
+  if (typeof localStorage !== 'undefined' && updated) {
+    try {
+      localStorage.setItem('menza_customer_user', JSON.stringify(updated));
+      const cleanMob = sanitizeIndianMobile(updated.mobileNumber || updated.mobile || '');
+      if (cleanMob) {
+        localStorage.setItem(
+          'menza_guest_profile',
+          JSON.stringify({ name: updated.name, mobileNumber: cleanMob })
+        );
+      }
+    } catch {}
+  }
+  return updated;
+};
+
+/**
+ * After OTP verification, fetch saved addresses and order history for this mobile number,
+ * enrich customer name from account/address/order records if generic, and persist locally.
+ */
+export const hydrateCustomerProfileByMobile = async (
+  mobile,
+  authPayload = null,
+  restaurantId = null
+) => {
+  const cleanMob = sanitizeIndianMobile(mobile || authPayload?.mobileNumber || authPayload?.mobile || '');
+  const baseCustomer = normalizeCustomerAuth(authPayload || getSavedCustomer(), cleanMob);
+
+  const [addrRes, ordRes] = await Promise.allSettled([
+    cleanMob ? getCustomerDeliveryAddresses(cleanMob) : Promise.resolve([]),
+    cleanMob ? getRestaurantOrders(restaurantId || null, cleanMob) : Promise.resolve([]),
+  ]);
+
+  const addresses = addrRes.status === 'fulfilled' && Array.isArray(addrRes.value) ? addrRes.value : [];
+  const orders = ordRes.status === 'fulfilled' && Array.isArray(ordRes.value) ? ordRes.value : [];
+  const defaultAddress = addresses.find((a) => a.isDefault) || addresses[0] || null;
+
+  let resolvedName = String(baseCustomer?.name || '').trim();
+  if (isPlaceholderCustomerName(resolvedName)) {
+    const addrWithName = addresses.find((a) => !isPlaceholderCustomerName(a?.recipientName));
+    const ordWithName = orders.find((o) => !isPlaceholderCustomerName(o?.customerName));
+    if (addrWithName?.recipientName) {
+      resolvedName = String(addrWithName.recipientName).trim();
+    } else if (ordWithName?.customerName) {
+      resolvedName = String(ordWithName.customerName).trim();
+    }
+  }
+
+  const enrichedCustomer = normalizeCustomerAuth(
+    {
+      ...baseCustomer,
+      name: resolvedName || baseCustomer?.name,
+    },
+    cleanMob
+  );
+
+  if (typeof localStorage !== 'undefined' && enrichedCustomer) {
+    try {
+      localStorage.setItem('menza_customer_user', JSON.stringify(enrichedCustomer));
+      const existingGuestRaw = localStorage.getItem('menza_guest_profile');
+      const existingGuest = existingGuestRaw ? JSON.parse(existingGuestRaw) : {};
+      const finalName = !isPlaceholderCustomerName(enrichedCustomer.name)
+        ? enrichedCustomer.name
+        : !isPlaceholderCustomerName(existingGuest?.name)
+        ? existingGuest.name
+        : enrichedCustomer.name;
+      localStorage.setItem(
+        'menza_guest_profile',
+        JSON.stringify({
+          name: finalName,
+          mobileNumber: cleanMob,
+        })
+      );
+      if (finalName !== enrichedCustomer.name) {
+        enrichedCustomer.name = finalName;
+        localStorage.setItem('menza_customer_user', JSON.stringify(enrichedCustomer));
+      }
+    } catch {}
+  }
+
+  return {
+    customer: enrichedCustomer,
+    addresses,
+    defaultAddress,
+    orders,
+  };
 };
 
 export const clearCustomerAuth = () => {
@@ -643,13 +755,37 @@ export const getOriginalImageUrl = (url) => {
   }
 
   const trimmed = url.trim().replace(/^["']|["']$/g, '');
+  const lower = trimmed.toLowerCase();
 
   if (
     !trimmed ||
-    trimmed === 'null' ||
-    trimmed === 'undefined'
+    lower === 'null' ||
+    lower === 'undefined' ||
+    lower === 'string' ||
+    trimmed === IMAGE_NOT_AVAILABLE
   ) {
     return '';
+  }
+
+  // Keep local bundled static assets & blob URIs intact
+  if (
+    trimmed.startsWith('/images/') ||
+    trimmed.startsWith('/assets/') ||
+    trimmed.startsWith('blob:')
+  ) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('images/') || trimmed.startsWith('assets/')) {
+    return `/${trimmed}`;
+  }
+
+  // Recover external Unsplash URLs that were mistakenly wrapped as Azure Blob SAS URLs by older backend versions
+  const unsplashWrappedMatch = trimmed.match(/\.blob\.core\.windows\.net\/[^/]+\/(photo-[^/?#]+)/i);
+  if (unsplashWrappedMatch && unsplashWrappedMatch[1]) {
+    return `https://images.unsplash.com/${unsplashWrappedMatch[1]}?auto=format&fit=crop&w=900&q=80`;
+  }
+  if (/^photo-[a-zA-Z0-9_-]+$/i.test(trimmed)) {
+    return `https://images.unsplash.com/${trimmed}?auto=format&fit=crop&w=900&q=80`;
   }
 
   // If already an absolute URL
@@ -765,6 +901,20 @@ const getCuratedFallbackItems = () => [];
    NORMALIZE MENU
 ========================================================= */
 
+export const normalizeItemVegFlag = (item) => {
+  const rawVeg =
+    item?.isVeg ??
+    item?.IsVeg ??
+    item?.isVegetarian ??
+    item?.IsVegetarian;
+  if (rawVeg === undefined || rawVeg === null) return true;
+  if (typeof rawVeg === 'string') {
+    const v = rawVeg.trim().toLowerCase();
+    return !['false', '0', 'no', 'nonveg', 'non-veg', 'non_veg'].includes(v);
+  }
+  return Boolean(Number(rawVeg) !== 0 && rawVeg !== false);
+};
+
 const normalizeCatalogData = (
   data,
   fallbackRestId,
@@ -821,10 +971,7 @@ const normalizeCatalogData = (
           ? Number(item.amount)
           : Number(item.price || 0),
 
-      isVeg:
-        item.isVeg !== undefined
-          ? item.isVeg
-          : true,
+      isVeg: normalizeItemVegFlag(item),
 
       isAvailable:
         item.isAvailable !== undefined
@@ -882,7 +1029,7 @@ const normalizeCatalogData = (
       data.state ||
       '',
 
-    imageUrl:
+    imageUrl: getOriginalImageUrl(
       data.imageUrl ||
       data.ImageUrl ||
       data.restaurantImage ||
@@ -895,9 +1042,10 @@ const normalizeCatalogData = (
       data.Image ||
       data.storeImage ||
       data.storeImageUrl ||
-      '',
+      ''
+    ),
 
-    logoUrl:
+    logoUrl: getOriginalImageUrl(
       data.logoUrl ||
       data.LogoUrl ||
       data.storeImageUrl ||
@@ -910,7 +1058,8 @@ const normalizeCatalogData = (
       data.RestaurantLogoUrl ||
       data.storeLogo ||
       data.StoreLogo ||
-      '',
+      ''
+    ),
 
     isSubscriptionActive:
       data.isSubscriptionActive !==
@@ -966,8 +1115,12 @@ const normalizeCatalogData = (
         ? data.categories.map((c) => ({
             ...c,
             categoryId:
-              c.id ||
+              c.id ??
               c.categoryId,
+            categoryName:
+              c.categoryName ||
+              c.name ||
+              'Category',
           }))
         : [],
 
@@ -1028,21 +1181,22 @@ const normalizeCatalogData = (
       data.contactPhone ||
       null,
 
-    bannerImageUrl:
+    bannerImageUrl: getOriginalImageUrl(
       data.bannerImageUrl ||
       data.BannerImageUrl ||
       data.imageUrl ||
       data.ImageUrl ||
       data.logoUrl ||
       data.LogoUrl ||
-      null,
+      ''
+    ) || null,
 
     isDeliveryEnabled:
       data.isDeliveryEnabled !== undefined
         ? Boolean(data.isDeliveryEnabled)
         : data.IsDeliveryEnabled !== undefined
         ? Boolean(data.IsDeliveryEnabled)
-        : false,
+        : true,
 
     isDineInEnabled:
       data.isDineInEnabled !== undefined
@@ -1711,6 +1865,15 @@ export const getCart = async () => {
               Number(
                 item.unitPrice ??
                   item.amount ??
+                  item.price ??
+                  0
+              ),
+
+            price:
+              Number(
+                item.price ??
+                  item.unitPrice ??
+                  item.amount ??
                   0
               ),
 
@@ -1718,7 +1881,7 @@ export const getCart = async () => {
               Number(
                 item.totalAmount ??
                   Number(
-                    item.amount || 0
+                    item.amount || item.unitPrice || item.price || 0
                   ) *
                     Number(
                       item.quantity ||
@@ -1735,10 +1898,9 @@ export const getCart = async () => {
               null,
 
             variantPrice:
-              Number(
-                item.variantPrice ||
-                  0
-              ),
+              Number(item.variantPrice || 0) > 0
+                ? Number(item.variantPrice)
+                : undefined,
 
             modifiers:
               Array.isArray(
@@ -1935,6 +2097,9 @@ export const addToCart = async (
 
       unitPrice,
 
+      price:
+        unitPrice,
+
       amount:
         unitPrice,
 
@@ -1957,7 +2122,9 @@ export const addToCart = async (
           options.variantPrice ||
             itemInfo.variantPrice ||
             0
-        ),
+        ) > 0
+          ? Number(options.variantPrice || itemInfo.variantPrice)
+          : undefined,
 
       modifiers:
         Array.isArray(
@@ -2386,6 +2553,180 @@ export const updateLocalOrderStatus = (orderId, orderStatus = null, kitchenStatu
    VERY IMPORTANT FOR TRACKER
 ========================================================= */
 
+const extractOrderGstCompliance = (source, baseSubtotal, discountAmount = 0) => {
+  const isHomeDelivery = Boolean(
+    source.isHomeDelivery ||
+      source.IsHomeDelivery ||
+      Number(source.orderTypeId ?? source.OrderTypeId) === 3 ||
+      String(source.deliveryType || source.DeliveryType || '')
+        .toLowerCase()
+        .includes('delivery')
+  );
+
+  const rawGst = source.gstNumber || source.GstNumber || null;
+  const cleanGst = typeof rawGst === 'string' && rawGst.trim().length > 0 ? rawGst.trim() : null;
+
+  const explicitCgst = Number(source.cgstAmount ?? source.CgstAmount ?? source.cgst ?? 0);
+  const explicitSgst = Number(source.sgstAmount ?? source.SgstAmount ?? source.sgst ?? 0);
+  const explicitCgstPct =
+    source.cgstPercentage ??
+    source.CgstPercentage ??
+    source.foodCgstPercentage ??
+    source.FoodCgstPercentage;
+  const explicitSgstPct =
+    source.sgstPercentage ??
+    source.SgstPercentage ??
+    source.foodSgstPercentage ??
+    source.FoodSgstPercentage;
+  const explicitEco = source.isEcoSection95 ?? source.IsEcoSection95;
+
+  const hasFoodGst =
+    Boolean(cleanGst) ||
+    (isHomeDelivery &&
+      (Boolean(explicitEco) ||
+        explicitCgst > 0 ||
+        explicitSgst > 0 ||
+        Number(explicitCgstPct || 0) > 0 ||
+        Number(explicitSgstPct || 0) > 0));
+
+  const cgstPercentage = hasFoodGst
+    ? Number(explicitCgstPct !== undefined && explicitCgstPct !== null ? explicitCgstPct : 2.5)
+    : 0;
+  const sgstPercentage = hasFoodGst
+    ? Number(explicitSgstPct !== undefined && explicitSgstPct !== null ? explicitSgstPct : 2.5)
+    : 0;
+
+  const taxableFoodBase = Math.max(0, Number(baseSubtotal || 0) - Number(discountAmount || 0));
+  const cgstAmount = hasFoodGst
+    ? Number(
+        source.cgstAmount ??
+          source.CgstAmount ??
+          source.cgst ??
+          Math.round(taxableFoodBase * (cgstPercentage / 100) * 100) / 100
+      )
+    : 0;
+  const sgstAmount = hasFoodGst
+    ? Number(
+        source.sgstAmount ??
+          source.SgstAmount ??
+          source.sgst ??
+          Math.round(taxableFoodBase * (sgstPercentage / 100) * 100) / 100
+      )
+    : 0;
+  const foodTaxAmount = Math.round((cgstAmount + sgstAmount) * 100) / 100;
+
+  const deliveryFee = isHomeDelivery ? Number(source.deliveryFee ?? source.DeliveryFee ?? 0) : 0;
+  const deliveryGstAmount = isHomeDelivery
+    ? Number(source.deliveryGstAmount ?? source.DeliveryGstAmount ?? 0)
+    : 0;
+  const deliveryCgstAmount = isHomeDelivery
+    ? Number(source.deliveryCgstAmount ?? source.DeliveryCgstAmount ?? 0)
+    : 0;
+  const deliverySgstAmount = isHomeDelivery
+    ? Number(source.deliverySgstAmount ?? source.DeliverySgstAmount ?? 0)
+    : 0;
+  const deliveryIgstAmount = isHomeDelivery
+    ? Number(source.deliveryIgstAmount ?? source.DeliveryIgstAmount ?? 0)
+    : 0;
+  const deliveryGstPercentage = isHomeDelivery
+    ? Number(source.deliveryGstPercentage ?? source.DeliveryGstPercentage ?? (deliveryGstAmount > 0 ? 18 : 0))
+    : 0;
+
+  const platformFee = isHomeDelivery ? Number(source.platformFee ?? source.PlatformFee ?? 0) : 0;
+  const platformFeeGstAmount = isHomeDelivery
+    ? Number(source.platformFeeGstAmount ?? source.PlatformFeeGstAmount ?? 0)
+    : 0;
+  const platformFeeCgstAmount = isHomeDelivery
+    ? Number(source.platformFeeCgstAmount ?? source.PlatformFeeCgstAmount ?? 0)
+    : 0;
+  const platformFeeSgstAmount = isHomeDelivery
+    ? Number(source.platformFeeSgstAmount ?? source.PlatformFeeSgstAmount ?? 0)
+    : 0;
+  const platformFeeIgstAmount = isHomeDelivery
+    ? Number(source.platformFeeIgstAmount ?? source.PlatformFeeIgstAmount ?? 0)
+    : 0;
+  const platformFeeGstPercentage = isHomeDelivery
+    ? Number(
+        source.platformFeeGstPercentage ??
+          source.PlatformFeeGstPercentage ??
+          (platformFeeGstAmount > 0 ? 18 : 0)
+      )
+    : 0;
+
+  const computedTotal =
+    Math.round(
+      (taxableFoodBase +
+        foodTaxAmount +
+        deliveryFee +
+        deliveryGstAmount +
+        platformFee +
+        platformFeeGstAmount) *
+        100
+    ) / 100;
+
+  const explicitTotal = Number(source.totalAmount ?? source.TotalAmount ?? 0);
+  const totalAmount = explicitTotal > 0 ? explicitTotal : computedTotal;
+
+  const isEcoSection95 = Boolean(explicitEco ?? (isHomeDelivery && hasFoodGst));
+  const collectorType =
+    source.collectorType ||
+    source.CollectorType ||
+    (isHomeDelivery ? 'QUBENEXUS_PLATFORM' : 'RESTAURANT_DIRECT');
+  const platformGstin =
+    source.platformGstin ||
+    source.PlatformGstin ||
+    source.ecoGstNumber ||
+    source.EcoGstNumber ||
+    null;
+
+  const resolvedInvoiceNumber =
+    source.invoiceNumber ||
+    source.InvoiceNumber ||
+    source.foodInvoiceNumber ||
+    source.FoodInvoiceNumber ||
+    null;
+
+  return {
+    isHomeDelivery,
+    cleanGst,
+    hasFoodGst,
+    cgstPercentage,
+    sgstPercentage,
+    foodCgstPercentage: Number(source.foodCgstPercentage ?? source.FoodCgstPercentage ?? cgstPercentage),
+    foodSgstPercentage: Number(source.foodSgstPercentage ?? source.FoodSgstPercentage ?? sgstPercentage),
+    cgstAmount,
+    sgstAmount,
+    foodTaxAmount,
+    deliveryFee,
+    deliveryGstAmount,
+    deliveryCgstAmount,
+    deliverySgstAmount,
+    deliveryIgstAmount,
+    deliveryGstPercentage,
+    platformFee,
+    platformFeeGstAmount,
+    platformFeeCgstAmount,
+    platformFeeSgstAmount,
+    platformFeeIgstAmount,
+    platformFeeGstPercentage,
+    totalAmount,
+    collectorType,
+    isEcoSection95,
+    ecoGstNumber: source.ecoGstNumber || source.EcoGstNumber || platformGstin || null,
+    placeOfSupplyStateCode: source.placeOfSupplyStateCode || source.PlaceOfSupplyStateCode || null,
+    deliveryState: source.deliveryState || source.DeliveryState || null,
+    deliveryStateCode: source.deliveryStateCode || source.DeliveryStateCode || null,
+    invoiceNumber: resolvedInvoiceNumber,
+    foodInvoiceNumber: source.foodInvoiceNumber || source.FoodInvoiceNumber || resolvedInvoiceNumber,
+    platformInvoiceNumber: source.platformInvoiceNumber || source.PlatformInvoiceNumber || null,
+    platformLegalName: source.platformLegalName || source.PlatformLegalName || null,
+    platformGstin,
+    platformStateCode: source.platformStateCode || source.PlatformStateCode || null,
+    platformStateName: source.platformStateName || source.PlatformStateName || null,
+    platformAddress: source.platformAddress || source.PlatformAddress || null,
+  };
+};
+
 export const normalizeOrder = (
   order
 ) => {
@@ -2484,55 +2825,18 @@ export const normalizeOrder = (
       calculatedSubtotal
     ) || 0;
 
-  const rawOrderGst = order.gstNumber || order.GstNumber || null;
-  const cleanOrderGst = typeof rawOrderGst === 'string' && rawOrderGst.trim().length > 0 ? rawOrderGst.trim() : null;
-  const hasOrderGst = Boolean(cleanOrderGst);
-
-  const orderCgstRate = hasOrderGst ? Number(order.cgstPercentage ?? order.CgstPercentage ?? 2.5) : 0;
-  const orderSgstRate = hasOrderGst ? Number(order.sgstPercentage ?? order.SgstPercentage ?? 2.5) : 0;
-
-  const cgst = hasOrderGst
-    ? Number(
-        order.cgstAmount ??
-        order.cgst ??
-        Math.round(
-          effectiveSubtotal *
-            (orderCgstRate / 100) *
-            100
-        ) / 100
-      )
-    : 0;
-
-  const sgst = hasOrderGst
-    ? Number(
-        order.sgstAmount ??
-        order.sgst ??
-        Math.round(
-          effectiveSubtotal *
-            (orderSgstRate / 100) *
-            100
-        ) / 100
-      )
-    : 0;
-
-  const deliveryFee = Number(order.deliveryFee ?? order.DeliveryFee ?? 0);
-  const deliveryGstAmount = Number(order.deliveryGstAmount ?? order.DeliveryGstAmount ?? 0);
-  const platformFee = Number(order.platformFee ?? order.PlatformFee ?? 0);
   const discountAmount = Number(order.discountAmount ?? order.DiscountAmount ?? 0);
-
-  const calculatedTotal =
-    Number(
-      (order.totalAmount > 0 ? order.totalAmount : null) ??
-      Math.round(
-        (Math.max(0, effectiveSubtotal - discountAmount) +
-          cgst +
-          sgst +
-          deliveryFee +
-          deliveryGstAmount +
-          platformFee) *
-          100
-      ) / 100
-    );
+  const gstMeta = extractOrderGstCompliance(order, effectiveSubtotal, discountAmount);
+  const cleanOrderGst = gstMeta.cleanGst;
+  const hasOrderGst = gstMeta.hasFoodGst;
+  const orderCgstRate = gstMeta.cgstPercentage;
+  const orderSgstRate = gstMeta.sgstPercentage;
+  const cgst = gstMeta.cgstAmount;
+  const sgst = gstMeta.sgstAmount;
+  const deliveryFee = gstMeta.deliveryFee;
+  const deliveryGstAmount = gstMeta.deliveryGstAmount;
+  const platformFee = gstMeta.platformFee;
+  const calculatedTotal = gstMeta.totalAmount;
 
   const rawPaymentMode = (order.paymentMode || order.PaymentMode || order.paymentMethod || order.PaymentMethod || order.paymentType || order.PaymentType || '').toString();
   const isOnline =
@@ -2546,7 +2850,7 @@ export const normalizeOrder = (
   const isRazorpayMode = rawPaymentMode.toUpperCase().includes('RAZORPAY') || Boolean(order.razorpayOrderId || order.razorpayPaymentId);
   const paymentType = order.paymentType || order.PaymentType || (isRazorpayMode ? 'ONLINE_RAZORPAY' : (isOnline ? 'Cashfree Online' : 'Counter Cash'));
   const paymentMode = order.paymentMode || order.PaymentMode || order.paymentMethod || order.PaymentMethod || (isRazorpayMode ? 'RAZORPAY' : (isOnline ? 'ONLINE' : 'CASH'));
-  const isHomeDelivery = Boolean(order.isHomeDelivery || order.IsHomeDelivery || Number(order.orderTypeId) === 3 || String(order.deliveryType || '').toLowerCase().includes('delivery'));
+  const isHomeDelivery = gstMeta.isHomeDelivery;
   const deliveryType = order.deliveryType || (isHomeDelivery ? 'Delivery' : (order.tableId ? 'Dine-In' : 'Takeaway / Counter'));
   let orderStatus = order.orderStatus || order.status || (isOnline ? 'Confirmed' : 'Placed');
 
@@ -2669,7 +2973,8 @@ export const normalizeOrder = (
       hasOrderGst
         ? Number(
             order.taxAmount ??
-              (cgst + sgst)
+              order.TaxAmount ??
+              gstMeta.foodTaxAmount
           )
         : 0,
 
@@ -2688,10 +2993,36 @@ export const normalizeOrder = (
     sgstPercentage:
       hasOrderGst ? orderSgstRate : 0,
 
+    foodCgstPercentage: gstMeta.foodCgstPercentage,
+    foodSgstPercentage: gstMeta.foodSgstPercentage,
+
     isHomeDelivery,
     deliveryFee,
     deliveryGstAmount,
+    deliveryCgstAmount: gstMeta.deliveryCgstAmount,
+    deliverySgstAmount: gstMeta.deliverySgstAmount,
+    deliveryIgstAmount: gstMeta.deliveryIgstAmount,
+    deliveryGstPercentage: gstMeta.deliveryGstPercentage,
     platformFee,
+    platformFeeGstAmount: gstMeta.platformFeeGstAmount,
+    platformFeeCgstAmount: gstMeta.platformFeeCgstAmount,
+    platformFeeSgstAmount: gstMeta.platformFeeSgstAmount,
+    platformFeeIgstAmount: gstMeta.platformFeeIgstAmount,
+    platformFeeGstPercentage: gstMeta.platformFeeGstPercentage,
+    collectorType: gstMeta.collectorType,
+    isEcoSection95: gstMeta.isEcoSection95,
+    ecoGstNumber: gstMeta.ecoGstNumber,
+    placeOfSupplyStateCode: gstMeta.placeOfSupplyStateCode,
+    deliveryState: gstMeta.deliveryState,
+    deliveryStateCode: gstMeta.deliveryStateCode,
+    invoiceNumber: gstMeta.invoiceNumber,
+    foodInvoiceNumber: gstMeta.foodInvoiceNumber,
+    platformInvoiceNumber: gstMeta.platformInvoiceNumber,
+    platformLegalName: gstMeta.platformLegalName,
+    platformGstin: gstMeta.platformGstin,
+    platformStateCode: gstMeta.platformStateCode,
+    platformStateName: gstMeta.platformStateName,
+    platformAddress: gstMeta.platformAddress,
     deliveryAddress: order.deliveryAddress || order.DeliveryAddress || null,
     fssaiNumber: order.fssaiNumber || order.FssaiNumber || order.fssaiLicenseNumber || null,
     stateCode: order.stateCode || order.StateCode || null,
@@ -2850,44 +3181,18 @@ export const placeOrder =
         0
       );
 
-    const rawDirectGst = orderPayload.gstNumber || null;
-    const cleanDirectGst = typeof rawDirectGst === 'string' && rawDirectGst.trim().length > 0 ? rawDirectGst.trim() : null;
-    const hasDirectGst = Boolean(cleanDirectGst);
-
-    const directCgstRate = hasDirectGst ? Number(orderPayload.cgstPercentage !== undefined ? orderPayload.cgstPercentage : 2.5) : 0;
-    const directSgstRate = hasDirectGst ? Number(orderPayload.sgstPercentage !== undefined ? orderPayload.sgstPercentage : 2.5) : 0;
-
-    const cgst = hasDirectGst
-      ? Math.round(
-          itemsTotal *
-            (directCgstRate / 100) *
-            100
-        ) / 100
-      : 0;
-
-    const sgst = hasDirectGst
-      ? Math.round(
-          itemsTotal *
-            (directSgstRate / 100) *
-            100
-        ) / 100
-      : 0;
-
-    const orderDeliveryFee = Number(orderPayload.deliveryFee ?? 0);
-    const orderDeliveryGst = Number(orderPayload.deliveryGstAmount ?? 0);
-    const orderPlatformFee = Number(orderPayload.platformFee ?? 0);
     const orderDiscount = Number(orderPayload.discountAmount ?? 0);
-
-    const grandTotal =
-      Math.round(
-        (Math.max(0, itemsTotal - orderDiscount) +
-          cgst +
-          sgst +
-          orderDeliveryFee +
-          orderDeliveryGst +
-          orderPlatformFee) *
-          100
-      ) / 100;
+    const directGstMeta = extractOrderGstCompliance(orderPayload, itemsTotal, orderDiscount);
+    const cleanDirectGst = directGstMeta.cleanGst;
+    const hasDirectGst = directGstMeta.hasFoodGst;
+    const directCgstRate = directGstMeta.cgstPercentage;
+    const directSgstRate = directGstMeta.sgstPercentage;
+    const cgst = directGstMeta.cgstAmount;
+    const sgst = directGstMeta.sgstAmount;
+    const orderDeliveryFee = directGstMeta.deliveryFee;
+    const orderDeliveryGst = directGstMeta.deliveryGstAmount;
+    const orderPlatformFee = directGstMeta.platformFee;
+    const grandTotal = directGstMeta.totalAmount;
 
     const backendItems = normalizedItems.map((item) => {
       const price = Number(item.price ?? item.unitPrice ?? item.amount ?? 0);
@@ -3002,18 +3307,26 @@ export const placeOrder =
       gstNumber: cleanDirectGst,
       cgstPercentage: hasDirectGst ? directCgstRate : 0,
       sgstPercentage: hasDirectGst ? directSgstRate : 0,
+      foodCgstPercentage: directGstMeta.foodCgstPercentage,
+      foodSgstPercentage: directGstMeta.foodSgstPercentage,
       orderAmount: orderPayload.orderAmount !== undefined ? Number(orderPayload.orderAmount) : itemsTotal,
       subTotal: orderPayload.subTotal !== undefined ? Number(orderPayload.subTotal) : itemsTotal,
       itemTotal: orderPayload.itemTotal !== undefined ? Number(orderPayload.itemTotal) : itemsTotal,
       cgstAmount: hasDirectGst ? (orderPayload.cgstAmount !== undefined ? Number(orderPayload.cgstAmount) : cgst) : 0,
       sgstAmount: hasDirectGst ? (orderPayload.sgstAmount !== undefined ? Number(orderPayload.sgstAmount) : sgst) : 0,
-      taxAmount: hasDirectGst ? (orderPayload.taxAmount !== undefined ? Number(orderPayload.taxAmount) : (cgst + sgst + orderDeliveryGst)) : 0,
+      taxAmount: hasDirectGst ? (orderPayload.taxAmount !== undefined ? Number(orderPayload.taxAmount) : (cgst + sgst)) : 0,
       totalAmount: orderPayload.totalAmount !== undefined ? Number(orderPayload.totalAmount) : grandTotal,
-      isHomeDelivery: Boolean(orderPayload.isHomeDelivery || Number(orderPayload.orderTypeId) === 3),
+      isHomeDelivery: directGstMeta.isHomeDelivery,
+      collectorType: directGstMeta.collectorType,
+      isEcoSection95: directGstMeta.isEcoSection95,
+      ecoGstNumber: directGstMeta.ecoGstNumber,
+      placeOfSupplyStateCode: directGstMeta.placeOfSupplyStateCode,
       deliveryAddressId: orderPayload.deliveryAddressId ? Number(orderPayload.deliveryAddressId) : null,
       deliveryAddress: orderPayload.deliveryAddress || null,
       deliveryHouseFlatFloor: orderPayload.deliveryHouseFlatFloor || null,
       deliveryLandmark: orderPayload.deliveryLandmark || null,
+      deliveryState: directGstMeta.deliveryState,
+      deliveryStateCode: directGstMeta.deliveryStateCode,
       deliveryLatitude:
         orderPayload.deliveryLatitude !== undefined && orderPayload.deliveryLatitude !== null
           ? Number(orderPayload.deliveryLatitude)
@@ -3024,7 +3337,16 @@ export const placeOrder =
           : null,
       deliveryFee: orderDeliveryFee,
       deliveryGstAmount: orderDeliveryGst,
+      deliveryCgstAmount: directGstMeta.deliveryCgstAmount,
+      deliverySgstAmount: directGstMeta.deliverySgstAmount,
+      deliveryIgstAmount: directGstMeta.deliveryIgstAmount,
+      deliveryGstPercentage: directGstMeta.deliveryGstPercentage,
       platformFee: orderPlatformFee,
+      platformFeeGstAmount: directGstMeta.platformFeeGstAmount,
+      platformFeeCgstAmount: directGstMeta.platformFeeCgstAmount,
+      platformFeeSgstAmount: directGstMeta.platformFeeSgstAmount,
+      platformFeeIgstAmount: directGstMeta.platformFeeIgstAmount,
+      platformFeeGstPercentage: directGstMeta.platformFeeGstPercentage,
       returnUrl,
       items: backendItems,
     };
@@ -3032,6 +3354,9 @@ export const placeOrder =
     let serverOrderId = null;
     let paymentSessionId = null;
     let paymentLink = null;
+    let serverInvoiceNumber = null;
+    let serverFoodInvoiceNumber = null;
+    let serverPlatformInvoiceNumber = null;
     let lastErrorMsg = null;
 
     try {
@@ -3044,6 +3369,9 @@ export const placeOrder =
         serverOrderId = Number(serverRes.data.orderId || serverRes.data.id);
         paymentSessionId = serverRes.data.paymentSessionId || null;
         paymentLink = serverRes.data.paymentLink || null;
+        serverInvoiceNumber = serverRes.data.invoiceNumber || serverRes.data.foodInvoiceNumber || null;
+        serverFoodInvoiceNumber = serverRes.data.foodInvoiceNumber || serverRes.data.invoiceNumber || null;
+        serverPlatformInvoiceNumber = serverRes.data.platformInvoiceNumber || null;
       }
     } catch (publicErr) {
       console.warn(
@@ -3068,6 +3396,9 @@ export const placeOrder =
         });
         if (fallbackRes?.data && (fallbackRes.data.orderId || fallbackRes.data.id)) {
           serverOrderId = Number(fallbackRes.data.orderId || fallbackRes.data.id);
+          serverInvoiceNumber = fallbackRes.data.invoiceNumber || fallbackRes.data.foodInvoiceNumber || null;
+          serverFoodInvoiceNumber = fallbackRes.data.foodInvoiceNumber || fallbackRes.data.invoiceNumber || null;
+          serverPlatformInvoiceNumber = fallbackRes.data.platformInvoiceNumber || null;
         }
       } catch (fallbackErr) {
         console.warn('Fallback /api/Order/PlaceOrder error:', fallbackErr?.message);
@@ -3189,10 +3520,30 @@ export const placeOrder =
         sgstPercentage:
           hasDirectGst ? directSgstRate : 0,
 
-        isHomeDelivery: Boolean(orderPayload.isHomeDelivery || Number(orderPayload.orderTypeId) === 3),
+        isHomeDelivery: directGstMeta.isHomeDelivery,
+        collectorType: directGstMeta.collectorType,
+        isEcoSection95: directGstMeta.isEcoSection95,
+        ecoGstNumber: directGstMeta.ecoGstNumber,
+        placeOfSupplyStateCode: directGstMeta.placeOfSupplyStateCode,
+        invoiceNumber: serverInvoiceNumber || directGstMeta.invoiceNumber,
+        foodInvoiceNumber: serverFoodInvoiceNumber || directGstMeta.foodInvoiceNumber,
+        platformInvoiceNumber: serverPlatformInvoiceNumber || directGstMeta.platformInvoiceNumber,
+        deliveryState: directGstMeta.deliveryState,
+        deliveryStateCode: directGstMeta.deliveryStateCode,
         deliveryFee: orderDeliveryFee,
         deliveryGstAmount: orderDeliveryGst,
+        deliveryCgstAmount: directGstMeta.deliveryCgstAmount,
+        deliverySgstAmount: directGstMeta.deliverySgstAmount,
+        deliveryIgstAmount: directGstMeta.deliveryIgstAmount,
+        deliveryGstPercentage: directGstMeta.deliveryGstPercentage,
         platformFee: orderPlatformFee,
+        platformFeeGstAmount: directGstMeta.platformFeeGstAmount,
+        platformFeeCgstAmount: directGstMeta.platformFeeCgstAmount,
+        platformFeeSgstAmount: directGstMeta.platformFeeSgstAmount,
+        platformFeeIgstAmount: directGstMeta.platformFeeIgstAmount,
+        platformFeeGstPercentage: directGstMeta.platformFeeGstPercentage,
+        foodCgstPercentage: directGstMeta.foodCgstPercentage,
+        foodSgstPercentage: directGstMeta.foodSgstPercentage,
         deliveryAddress: orderPayload.deliveryAddress || null,
         razorpayOrderId: orderPayload.razorpayOrderId || null,
         razorpayPaymentId: orderPayload.razorpayPaymentId || null,
@@ -5172,6 +5523,31 @@ export const saveRecentRestaurant = (catalogOrRest) => {
   } catch {}
 };
 
+const normalizeNearbyRestaurantCard = (rest) => {
+  if (!rest || typeof rest !== 'object') return rest;
+  const banner = getOriginalImageUrl(
+    rest.bannerImageUrl ||
+      rest.BannerImageUrl ||
+      rest.imageUrl ||
+      rest.ImageUrl ||
+      rest.bannerUrl ||
+      rest.storeImageUrl ||
+      ''
+  );
+  const logo = getOriginalImageUrl(
+    rest.logoUrl ||
+      rest.LogoUrl ||
+      rest.restaurantLogoUrl ||
+      rest.storeLogo ||
+      ''
+  );
+  return {
+    ...rest,
+    bannerImageUrl: banner || null,
+    logoUrl: logo || null,
+  };
+};
+
 export const getNearbyRestaurants = async ({
   lat = null,
   lng = null,
@@ -5180,8 +5556,12 @@ export const getNearbyRestaurants = async ({
   mode = 'all',
   q = '',
   city = '',
+  minRating = null,
+  freeDelivery = false,
+  maxPrepMinutes = null,
+  sortBy = 'recommended',
   page = 1,
-  pageSize = 20,
+  pageSize = 50,
 } = {}) => {
   try {
     const params = new URLSearchParams();
@@ -5196,21 +5576,48 @@ export const getNearbyRestaurants = async ({
     if (mode && mode !== 'all') params.set('mode', mode);
     if (q && q.trim()) params.set('q', q.trim());
     if (city && city.trim()) params.set('city', city.trim());
+    if (minRating !== null && minRating !== undefined && Number(minRating) > 0) {
+      params.set('minRating', String(Number(minRating)));
+    }
+    if (freeDelivery) {
+      params.set('freeDelivery', 'true');
+    }
+    if (maxPrepMinutes !== null && maxPrepMinutes !== undefined && Number(maxPrepMinutes) > 0) {
+      params.set('maxPrepMinutes', String(Number(maxPrepMinutes)));
+    }
+    if (sortBy && sortBy !== 'recommended') {
+      params.set('sortBy', String(sortBy));
+    }
     params.set('page', String(page || 1));
-    params.set('pageSize', String(pageSize || 20));
+    params.set('pageSize', String(pageSize || 50));
 
     const res = await api.get(`/api/public/store/nearby?${params.toString()}`);
     const payload = res?.data?.data || res?.data;
     if (payload && Array.isArray(payload.items)) {
-      return payload;
+      return {
+        ...payload,
+        items: payload.items.map(normalizeNearbyRestaurantCard),
+        availableCuisines: Array.isArray(payload.availableCuisines)
+          ? payload.availableCuisines.map((c) => ({
+              ...c,
+              imageUrl: getOriginalImageUrl(c?.imageUrl || '') || null,
+            }))
+          : [],
+      };
     }
     if (Array.isArray(payload)) {
-      return { page: 1, pageSize: payload.length, totalCount: payload.length, items: payload };
+      return {
+        page: 1,
+        pageSize: payload.length,
+        totalCount: payload.length,
+        items: payload.map(normalizeNearbyRestaurantCard),
+        availableCuisines: [],
+      };
     }
   } catch (e) {
     logger.warn('DISCOVERY', 'NEARBY_FETCH_FAILED', 'Failed to fetch nearby restaurants', { error: e?.message });
   }
-  return { page: 1, pageSize: 20, totalCount: 0, items: [] };
+  return { page: 1, pageSize: 50, totalCount: 0, items: [], availableCuisines: [] };
 };
 
 export const getCustomerDeliveryAddresses = async (mobileNumber = '') => {
@@ -5297,6 +5704,8 @@ export const checkDeliveryServiceability = async ({
   customerLat,
   customerLng,
   orderSubTotal = 0,
+  customerState = null,
+  customerStateCode = null,
 }) => {
   const res = await api.post('/api/public/store/delivery/check-serviceability', {
     encryptedRestaurantId: encryptedRestaurantId || null,
@@ -5304,6 +5713,8 @@ export const checkDeliveryServiceability = async ({
     customerLat: Number(customerLat),
     customerLng: Number(customerLng),
     orderSubTotal: Number(orderSubTotal || 0),
+    customerState: customerState || null,
+    customerStateCode: customerStateCode || null,
   });
   return res?.data?.data || res?.data;
 };

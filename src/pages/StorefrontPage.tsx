@@ -3,16 +3,20 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
   ArrowRight,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
   Info,
   MapPin,
   Minus,
+  Navigation,
+  Phone,
   Plus,
-  QrCode,
+  ReceiptText,
   RefreshCw,
   Search,
+  ShieldCheck,
   ShoppingBag,
   SlidersHorizontal,
   Sparkles,
@@ -24,6 +28,7 @@ import {
 } from 'lucide-react';
 import { useMarketplace } from '../context/MarketplaceContext';
 import DishDetailModal from '../components/DishDetailModal';
+import { cleanImageUrl } from '../components/RestaurantCard';
 import { MenuItem } from '../types';
 import * as api from '../services/api';
 import {
@@ -58,7 +63,6 @@ export default function StorefrontPage() {
     updateCartItemQuantity,
     preferredOrderMode,
     setPreferredOrderMode,
-    setScannerOpen,
     setCartDrawerOpen,
   } = useMarketplace();
 
@@ -114,9 +118,10 @@ export default function StorefrontPage() {
     const q = searchQuery.trim().toLowerCase();
 
     const matched = raw.filter((item: any) => {
+      const itemIsVeg = api.normalizeItemVegFlag(item);
       // Dietary filter
-      if (dietary === 'veg' && item.isVeg === false) return false;
-      if (dietary === 'nonveg' && item.isVeg !== false) return false;
+      if (dietary === 'veg' && !itemIsVeg) return false;
+      if (dietary === 'nonveg' && itemIsVeg) return false;
 
       // Searching searches ACROSS ALL categories; category pill applies when search is empty
       if (q) {
@@ -153,7 +158,7 @@ export default function StorefrontPage() {
   const isTableOrder = Boolean(activeTableId);
   const effectiveOrderTypeId = isTableOrder
     ? 1
-    : preferredOrderMode === 'delivery' && catalog?.isDeliveryEnabled !== false
+    : preferredOrderMode === 'delivery'
     ? 3
     : 2;
 
@@ -238,7 +243,7 @@ export default function StorefrontPage() {
   }
 
   const isStoreOpen = storeOperatingStatus?.isCurrentlyOpen !== false;
-  const isDeliveryAllowed = Boolean(catalog.isDeliveryEnabled);
+  const isDeliveryAllowed = !isTableOrder;
   const isDineInAllowed = catalog.isDineInEnabled !== false;
   const isPickupAllowed = catalog.isSelfPickupEnabled !== false;
   const recommendedDishes = useMemo(() => {
@@ -260,16 +265,26 @@ export default function StorefrontPage() {
         <div className="p-4 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-start gap-4 min-w-0">
             <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#FFF1EC] border border-[#FFDCD0] overflow-hidden flex items-center justify-center shrink-0">
-              {catalog.logoUrl && !failedImages['store-logo'] ? (
-                <img
-                  src={catalog.logoUrl}
-                  alt={catalog.restaurantName}
-                  onError={() => setFailedImages((p) => ({ ...p, 'store-logo': true }))}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <Store className="w-8 h-8 text-[#D33401]" />
-              )}
+              {(() => {
+                const avatarSrc =
+                  (!failedImages['store-logo'] && cleanImageUrl(catalog.logoUrl)) ||
+                  (!failedImages['store-banner'] &&
+                    (cleanImageUrl(catalog.bannerImageUrl) || cleanImageUrl(catalog.imageUrl))) ||
+                  '';
+                if (!avatarSrc) {
+                  return <Store className="w-8 h-8 text-[#D33401]" />;
+                }
+                const errKey =
+                  avatarSrc === cleanImageUrl(catalog.logoUrl) ? 'store-logo' : 'store-banner';
+                return (
+                  <img
+                    src={avatarSrc}
+                    alt={catalog.restaurantName}
+                    onError={() => setFailedImages((p) => ({ ...p, [errKey]: true }))}
+                    className="w-full h-full object-cover"
+                  />
+                );
+              })()}
             </div>
 
             <div className="min-w-0 space-y-1.5">
@@ -407,14 +422,6 @@ export default function StorefrontPage() {
                     Dine-In &amp; Pickup Only
                   </span>
                 )}
-                <button
-                  type="button"
-                  onClick={() => setScannerOpen(true)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-[#E0DDD8] hover:border-[#D33401] text-[11px] font-extrabold text-[#18181B] cursor-pointer"
-                >
-                  <QrCode className="w-3.5 h-3.5 text-[#D33401]" />
-                  <span>Scan Table QR</span>
-                </button>
               </>
             )}
           </div>
@@ -449,47 +456,235 @@ export default function StorefrontPage() {
       </section>
 
       {activeStoreTab === 'info' ? (
-        <section className="rounded-3xl bg-white border border-[#EAE5DC] p-5 sm:p-6 grid grid-cols-1 md:grid-cols-2 gap-5 shadow-2xs text-xs">
-          <div className="space-y-3">
-            <h2 className="text-sm font-black text-[#18181B]">Restaurant Details &amp; Address</h2>
-            <p className="text-[#52525B] leading-relaxed">
-              {[catalog.address, catalog.city, catalog.state, catalog.pincode]
-                .filter(Boolean)
-                .join(', ') || 'Direct partner restaurant on Menza.'}
-            </p>
-            {catalog.contactNumber && (
-              <p className="font-bold text-[#18181B]">Phone: {catalog.contactNumber}</p>
-            )}
-            {catalog.gstNumber && (
-              <p className="font-semibold text-[#52525B]">GSTIN: {catalog.gstNumber}</p>
-            )}
-            {catalog.fssaiNumber && (
-              <p className="font-semibold text-[#52525B]">FSSAI Lic: {catalog.fssaiNumber}</p>
-            )}
+        <div className="space-y-4">
+          {/* Quick Service Modes Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="rounded-2xl bg-white border border-[#EAE5DC] p-4 flex items-start gap-3 shadow-2xs">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                  isDineInAllowed
+                    ? 'bg-[#FFF1EC] text-[#D33401]'
+                    : 'bg-zinc-100 text-zinc-400'
+                }`}
+              >
+                <Utensils className="w-4.5 h-4.5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-xs font-black text-[#18181B]">Dine-In QR</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      isDineInAllowed
+                        ? 'bg-[#E7F0EA] text-[#2F4B37]'
+                        : 'bg-zinc-100 text-zinc-500'
+                    }`}
+                  >
+                    {isDineInAllowed ? 'Available' : 'Unavailable'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#747878] mt-1 leading-snug">
+                  Order from your table &amp; pay at counter
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-white border border-[#EAE5DC] p-4 flex items-start gap-3 shadow-2xs">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                  isPickupAllowed
+                    ? 'bg-[#E7F0EA] text-[#2F4B37]'
+                    : 'bg-zinc-100 text-zinc-400'
+                }`}
+              >
+                <ShoppingBag className="w-4.5 h-4.5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-xs font-black text-[#18181B]">Self Pickup</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      isPickupAllowed
+                        ? 'bg-[#E7F0EA] text-[#2F4B37]'
+                        : 'bg-zinc-100 text-zinc-500'
+                    }`}
+                  >
+                    {isPickupAllowed ? 'Available' : 'Unavailable'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#747878] mt-1 leading-snug">
+                  Prepaid online · No delivery fee
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-white border border-[#EAE5DC] p-4 flex items-start gap-3 shadow-2xs">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                  isDeliveryAllowed && catalog.isDeliveryEnabled
+                    ? 'bg-blue-50 text-blue-600'
+                    : 'bg-zinc-100 text-zinc-400'
+                }`}
+              >
+                <Truck className="w-4.5 h-4.5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-xs font-black text-[#18181B]">Home Delivery</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      isDeliveryAllowed && catalog.isDeliveryEnabled
+                        ? 'bg-[#E7F0EA] text-[#2F4B37]'
+                        : 'bg-zinc-100 text-zinc-500'
+                    }`}
+                  >
+                    {isDeliveryAllowed && catalog.isDeliveryEnabled ? 'Available' : 'Unavailable'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#747878] mt-1 leading-snug">
+                  {isDeliveryAllowed && catalog.isDeliveryEnabled
+                    ? [
+                        catalog.deliveryRadiusKm ? `Up to ${catalog.deliveryRadiusKm} km` : '',
+                        Number(catalog.minDeliveryOrderAmount || 0) > 0
+                          ? `Min ₹${Number(catalog.minDeliveryOrderAmount).toFixed(0)}`
+                          : '',
+                        Number(catalog.freeDeliveryAbove || 0) > 0
+                          ? `Free ≥ ₹${Number(catalog.freeDeliveryAbove).toFixed(0)}`
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || 'Direct doorstep delivery'
+                    : 'Switch from table QR to order delivery'}
+                </p>
+              </div>
+            </div>
           </div>
-          <div className="space-y-3">
-            <h2 className="text-sm font-black text-[#18181B]">Ordering &amp; Delivery Policy</h2>
-            <ul className="space-y-2 text-[#52525B]">
-              <li>• Dine-In Table QR: {isDineInAllowed ? 'Available' : 'Unavailable'}</li>
-              <li>• Self Pickup / Takeaway: {isPickupAllowed ? 'Available' : 'Unavailable'}</li>
-              <li>
-                • Home Delivery:{' '}
-                {isDeliveryAllowed
-                  ? Number(catalog.deliveryFee || 0) === 0
-                    ? 'Enabled (FREE Delivery)'
-                    : `Enabled — ₹${Number(catalog.deliveryFee).toFixed(0)} flat delivery fee${
-                        catalog.freeDeliveryAbove > 0
-                          ? ` (FREE on orders ₹${Number(catalog.freeDeliveryAbove).toFixed(0)}+)`
-                          : ''
-                      }`
-                  : 'Not offered by this outlet (Dine-In & Takeaway available)'}
-              </li>
-              {Number(catalog.minDeliveryOrderAmount || 0) > 0 && isDeliveryAllowed && (
-                <li>• Minimum delivery order: ₹{Number(catalog.minDeliveryOrderAmount).toFixed(0)}</li>
+
+          {/* Location & Kitchen Trust Details Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            {/* Address & Contact Card */}
+            <section className="rounded-3xl bg-white border border-[#EAE5DC] p-5 sm:p-6 space-y-4 shadow-2xs">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-[#FFF1EC] text-[#D33401] flex items-center justify-center shrink-0">
+                  <MapPin className="w-4.5 h-4.5" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-black text-[#18181B]">Outlet Location &amp; Contact</h2>
+                  <p className="text-[11px] text-[#747878]">Address, timings &amp; outlet support</p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-[#FAF7F2] border border-[#EAE5DC] p-4 space-y-3">
+                <p className="text-xs sm:text-sm font-semibold text-[#18181B] leading-relaxed">
+                  {[catalog.address, catalog.city, catalog.state, catalog.pincode]
+                    .filter(Boolean)
+                    .join(', ') || 'Direct partner restaurant on Menza.'}
+                </p>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {(Boolean(catalog.latitude && catalog.longitude) ||
+                    Boolean(catalog.address || catalog.city)) && (
+                    <a
+                      href={
+                        catalog.latitude && catalog.longitude
+                          ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                              `${catalog.latitude},${catalog.longitude}`
+                            )}`
+                          : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                              [catalog.restaurantName, catalog.address, catalog.city]
+                                .filter(Boolean)
+                                .join(', ')
+                            )}`
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#E0DDD8] hover:border-[#D33401] text-xs font-extrabold text-[#18181B] hover:text-[#D33401] transition-colors no-underline"
+                    >
+                      <Navigation className="w-3.5 h-3.5 text-[#D33401]" />
+                      <span>Open in Maps</span>
+                    </a>
+                  )}
+
+                  {catalog.contactNumber && (
+                    <a
+                      href={`tel:${String(catalog.contactNumber).replace(/\s+/g, '')}`}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#E0DDD8] hover:border-[#D33401] text-xs font-extrabold text-[#18181B] hover:text-[#D33401] transition-colors no-underline"
+                    >
+                      <Phone className="w-3.5 h-3.5 text-[#3E5845]" />
+                      <span>{catalog.contactNumber}</span>
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              {catalog.avgPrepTimeMinutes > 0 && (
+                <div className="flex items-center justify-between rounded-xl bg-[#FAF7F2]/70 border border-[#EAE5DC] px-3.5 py-2.5">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-[#52525B]">
+                    <Clock className="w-3.5 h-3.5 text-[#D33401]" />
+                    Average Preparation Time
+                  </span>
+                  <span className="font-black text-[#18181B]">~{catalog.avgPrepTimeMinutes} mins</span>
+                </div>
               )}
-            </ul>
+            </section>
+
+            {/* Credentials & Billing Details Card */}
+            <section className="rounded-3xl bg-white border border-[#EAE5DC] p-5 sm:p-6 space-y-4 shadow-2xs flex flex-col justify-between">
+              <div className="space-y-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-[#E7F0EA] text-[#2F4B37] flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-4.5 h-4.5" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-black text-[#18181B]">Pricing &amp; Credentials</h2>
+                    <p className="text-[11px] text-[#747878]">Verified kitchen &amp; GST billing</p>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  <div className="flex items-start gap-2.5 rounded-xl bg-[#FAF7F2] border border-[#EAE5DC] px-3.5 py-3">
+                    <CheckCircle2 className="w-4 h-4 text-[#3E5845] shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-extrabold text-[#18181B]">Direct Menu Prices</div>
+                      <p className="text-[11px] text-[#747878] mt-0.5">
+                        Zero middleman markups — menu rates match outlet pricing.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-start gap-2.5 rounded-xl bg-[#FAF7F2] border border-[#EAE5DC] px-3.5 py-3">
+                    <ReceiptText className="w-4 h-4 text-[#D33401] shrink-0 mt-0.5" />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="font-extrabold text-[#18181B]">Tax &amp; Food Safety</div>
+                      {catalog.gstNumber ? (
+                        <div className="text-[11px] font-semibold text-[#52525B] font-mono">
+                          GSTIN: {catalog.gstNumber}
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-[#747878]">
+                          Digital receipt &amp; itemized GST invoice generated per order.
+                        </div>
+                      )}
+                      {catalog.fssaiNumber && (
+                        <div className="text-[11px] font-semibold text-[#52525B] font-mono">
+                          FSSAI Lic: {catalog.fssaiNumber}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setActiveStoreTab('menu')}
+                className="w-full h-11 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-2xs"
+              >
+                <span>Back to Menu ({Array.isArray(catalog.items) ? catalog.items.length : 0} dishes)</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </section>
           </div>
-        </section>
+        </div>
       ) : (
       /* 3-Zone Amazon/Flipkart Desktop Layout */
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -549,7 +744,10 @@ export default function StorefrontPage() {
               <div className="space-y-1 max-h-[340px] overflow-y-auto pr-1">
                 <button
                   type="button"
-                  onClick={() => setSelectedCategory('ALL')}
+                  onClick={() => {
+                    setSelectedCategory('ALL');
+                    if (searchQuery) setSearchQuery('');
+                  }}
                   className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                     selectedCategory === 'ALL' && !searchQuery
                       ? 'bg-[#FFF1EC] text-[#D33401]'
@@ -667,9 +865,12 @@ export default function StorefrontPage() {
                 >
                   <button
                     type="button"
-                    onClick={() => setSelectedCategory('ALL')}
+                    onClick={() => {
+                      setSelectedCategory('ALL');
+                      if (searchQuery) setSearchQuery('');
+                    }}
                     className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer ${
-                      selectedCategory === 'ALL'
+                      selectedCategory === 'ALL' && !searchQuery
                         ? 'bg-[#18181B] text-white'
                         : 'bg-[#FAF7F2] text-[#3F3F46]'
                     }`}
@@ -845,12 +1046,12 @@ export default function StorefrontPage() {
 
                         <span
                           className={`absolute top-2.5 left-2.5 w-4 h-4 rounded-[4px] bg-white/95 border flex items-center justify-center shadow-2xs ${
-                            item.isVeg === false ? 'border-red-600' : 'border-emerald-600'
+                            !api.normalizeItemVegFlag(item) ? 'border-red-600' : 'border-emerald-600'
                           }`}
                         >
                           <span
                             className={`w-2 h-2 rounded-full ${
-                              item.isVeg === false ? 'bg-red-600' : 'bg-emerald-600'
+                              !api.normalizeItemVegFlag(item) ? 'bg-red-600' : 'bg-emerald-600'
                             }`}
                           />
                         </span>
@@ -967,20 +1168,6 @@ export default function StorefrontPage() {
               </p>
             ) : (
               <>
-                {cartSummary.freeDeliveryAbove > 0 && effectiveOrderTypeId === 3 && (
-                  <div className="rounded-xl bg-blue-50 border border-blue-100 p-2.5 text-[11px] text-blue-800 flex items-center gap-2">
-                    <Truck className="w-3.5 h-3.5 shrink-0 text-blue-600" />
-                    {cartSummary.amountToFreeDelivery > 0 ? (
-                      <span>
-                        Add <strong>₹{cartSummary.amountToFreeDelivery.toFixed(0)}</strong> for{' '}
-                        <strong>FREE delivery</strong>
-                      </span>
-                    ) : (
-                      <span className="font-bold text-emerald-700">Free delivery unlocked!</span>
-                    )}
-                  </div>
-                )}
-
                 <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1 divide-y divide-[#F2EEE8]">
                   {cartItems.map((ci: any, i: number) => {
                     const cid = Number(ci.itemId || ci.id || 0);
@@ -1024,28 +1211,15 @@ export default function StorefrontPage() {
                 </div>
 
                 <div className="border-t border-[#F2EEE8] pt-3 space-y-1 text-xs">
-                  <div className="flex justify-between text-[#52525B]">
-                    <span>Subtotal</span>
-                    <span className="font-bold text-[#18181B]">
-                      ₹{cartSummary.subTotal.toFixed(2)}
-                    </span>
-                  </div>
                   <div className="flex justify-between text-sm font-black text-[#18181B]">
-                    <span>Est. Total</span>
-                    <span>₹{cartSummary.grandTotal.toFixed(2)}</span>
+                    <span>Items Total ({cartSummary.itemCount})</span>
+                    <span>₹{cartSummary.subTotal.toFixed(2)}</span>
                   </div>
                 </div>
 
-                {cartSummary.shortfallForMinOrder > 0 && (
-                  <p className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-                    Add ₹{cartSummary.shortfallForMinOrder.toFixed(0)} more to reach the delivery
-                    minimum.
-                  </p>
-                )}
-
                 <button
                   type="button"
-                  onClick={() => navigate('/checkout')}
+                  onClick={() => navigate(activeTableId ? '/checkout' : '/delivery')}
                   className="w-full py-3 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer"
                 >
                   <span>Proceed to Checkout</span>
@@ -1058,10 +1232,10 @@ export default function StorefrontPage() {
       </div>
       )}
 
-      {/* Mobile Floating Cart Bar (sits cleanly above 5-slot MobileBottomDock) */}
+      {/* Mobile Floating Cart Bar (clears raised center QR FAB cleanly above MobileBottomDock) */}
       {cartSummary.itemCount > 0 && (
         <div
-          className="lg:hidden fixed bottom-[76px] md:bottom-4 left-0 right-0 z-30 px-3 pt-2 pointer-events-none"
+          className="lg:hidden fixed bottom-[80px] md:bottom-4 left-0 right-0 z-30 px-3 pt-2 pointer-events-none"
         >
           <div className="pointer-events-auto rounded-2xl bg-[#18181B] text-white px-4 py-3 shadow-xl flex items-center justify-between gap-3">
             <button
@@ -1071,13 +1245,13 @@ export default function StorefrontPage() {
             >
               <div className="text-xs font-extrabold">
                 {cartSummary.itemCount} {cartSummary.itemCount === 1 ? 'item' : 'items'} • ₹
-                {cartSummary.grandTotal.toFixed(0)}
+                {cartSummary.subTotal.toFixed(0)}
               </div>
               <div className="text-[10.5px] text-zinc-300 truncate">Tap to review cart</div>
             </button>
             <button
               type="button"
-              onClick={() => navigate('/checkout')}
+              onClick={() => navigate(activeTableId ? '/checkout' : '/delivery')}
               className="px-4 py-2.5 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-xs font-extrabold text-white inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
             >
               <span>Checkout</span>

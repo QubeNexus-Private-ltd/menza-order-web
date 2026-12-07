@@ -1,12 +1,15 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, Minus, Plus, ShoppingBag, Trash2, Truck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, MessageSquareText, Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
 import { useMarketplace } from '../context/MarketplaceContext';
+import OrderStepBar from '../components/OrderStepBar';
 import {
   calculateCartPricingSummary,
   getCartLineKey,
   getItemEffectiveUnitPrice,
 } from '@shared/cartUtils';
+
+const ORDER_REMARKS_KEY = 'menza_order_remarks';
 
 export default function CartPage() {
   const navigate = useNavigate();
@@ -18,6 +21,22 @@ export default function CartPage() {
     updateCartItemQuantity,
     clearCart,
   } = useMarketplace();
+
+  const [orderNotes, setOrderNotes] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem(ORDER_REMARKS_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+
+  const handleNotesChange = (val: string) => {
+    setOrderNotes(val);
+    try {
+      if (val.trim()) sessionStorage.setItem(ORDER_REMARKS_KEY, val);
+      else sessionStorage.removeItem(ORDER_REMARKS_KEY);
+    } catch {}
+  };
 
   const isTableOrder = Boolean(activeTableId);
   const orderTypeId = isTableOrder
@@ -54,37 +73,50 @@ export default function CartPage() {
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-3 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
-      <div className="lg:col-span-8 space-y-4">
-        <div className="rounded-2xl bg-white border border-[#EAE5DC] p-4 sm:p-5 flex items-center justify-between gap-3">
-          <div>
-            <h1 className="text-lg font-black text-[#18181B]">
-              Shopping Cart ({summary.itemCount} {summary.itemCount === 1 ? 'item' : 'items'})
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-7 pb-44 md:pb-24 lg:pb-12 space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <Link
+            to={storeEncId ? `/store/${encodeURIComponent(storeEncId)}` : '/'}
+            className="w-10 h-10 rounded-xl bg-white border border-[#EAE5DC] flex items-center justify-center text-[#18181B] hover:border-[#D33401] hover:text-[#D33401] transition-colors shadow-2xs shrink-0"
+            aria-label="Back to restaurant menu"
+          >
+            <ArrowLeft className="w-4.5 h-4.5" />
+          </Link>
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-xl font-black text-[#18181B] truncate">
+              Your Cart ({summary.itemCount} {summary.itemCount === 1 ? 'item' : 'items'})
             </h1>
-            <p className="text-xs text-[#747878]">
+            <p className="text-xs text-[#747878] truncate">
               Ordering from <strong className="text-[#18181B]">{storeName}</strong>
-              {storeEncId && (
-                <>
-                  {' '}
-                  ·{' '}
-                  <Link
-                    to={`/store/${encodeURIComponent(storeEncId)}`}
-                    className="font-bold text-[#D33401] hover:underline"
-                  >
-                    + Add more items
-                  </Link>
-                </>
-              )}
             </p>
           </div>
+        </div>
+        <div className="flex items-center justify-between sm:justify-end gap-3">
+          <OrderStepBar currentStep="cart" isTableOrder={isTableOrder} />
           <button
             type="button"
             onClick={() => void clearCart()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-red-200 bg-red-50 text-red-700 text-xs font-bold hover:bg-red-100 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-red-200 bg-red-50 text-red-700 text-xs font-bold hover:bg-red-100 cursor-pointer shrink-0"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            <span>Empty Cart</span>
+            <span className="hidden sm:inline">Empty Cart</span>
           </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="lg:col-span-8 space-y-4">
+        <div className="rounded-2xl bg-white border border-[#EAE5DC] px-4 py-3 flex items-center justify-between gap-3 text-xs">
+          <span className="text-[#747878]">Want to add more dishes?</span>
+          {storeEncId && (
+            <Link
+              to={`/store/${encodeURIComponent(storeEncId)}`}
+              className="font-extrabold text-[#D33401] hover:underline no-underline"
+            >
+              + Add more items
+            </Link>
+          )}
         </div>
 
         <div className="rounded-2xl bg-white border border-[#EAE5DC] divide-y divide-[#F2EEE8]">
@@ -159,59 +191,77 @@ export default function CartPage() {
             );
           })}
         </div>
+
+        {/* Kitchen / Order Notes moved cleanly onto Cart step */}
+        <section className="rounded-2xl bg-white border border-[#EAE5DC] p-4 sm:p-5 space-y-2.5 shadow-2xs">
+          <label
+            htmlFor="cart-order-notes"
+            className="flex items-center gap-2 text-xs sm:text-sm font-black text-[#18181B]"
+          >
+            <MessageSquareText className="w-4 h-4 text-[#D33401]" />
+            <span>Kitchen / Cooking Instructions (Optional)</span>
+          </label>
+          <input
+            id="cart-order-notes"
+            type="text"
+            maxLength={150}
+            value={orderNotes}
+            onChange={(e) => handleNotesChange(e.target.value)}
+            placeholder="e.g. Less spicy, no onion, pack extra cutlery, ring bell once..."
+            className="w-full h-11 rounded-xl border border-[#E0DDD8] bg-[#FAF7F2] px-3.5 text-base sm:text-sm text-[#18181B] placeholder:text-[#9CA3AF] focus:border-[#D33401] focus:bg-white focus:outline-none transition-colors"
+          />
+        </section>
       </div>
 
       {/* Right Order Summary Box */}
       <aside className="lg:col-span-4">
         <div className="rounded-2xl bg-white border border-[#EAE5DC] p-5 space-y-4 shadow-xs sticky top-28">
-          <h2 className="text-sm font-black text-[#18181B]">Price Summary</h2>
-
-          {summary.freeDeliveryAbove > 0 && orderTypeId === 3 && (
-            <div className="rounded-xl bg-blue-50 border border-blue-100 p-3 text-xs text-blue-800 flex items-center gap-2">
-              <Truck className="w-4 h-4 shrink-0 text-blue-600" />
-              {summary.amountToFreeDelivery > 0 ? (
-                <span>
-                  Add <strong>₹{summary.amountToFreeDelivery.toFixed(0)}</strong> more for free delivery
-                </span>
-              ) : (
-                <span className="font-bold text-emerald-700">Free Delivery Applied!</span>
-              )}
-            </div>
-          )}
+          <h2 className="text-sm font-black text-[#18181B]">Cart Total</h2>
 
           <div className="space-y-2 text-xs">
             <div className="flex justify-between text-[#52525B]">
-              <span>Subtotal ({summary.itemCount} items)</span>
+              <span>Items ({summary.itemCount})</span>
               <span className="font-bold text-[#18181B]">₹{summary.subTotal.toFixed(2)}</span>
             </div>
-            {summary.taxAmount > 0 && (
-              <div className="flex justify-between text-[#52525B]">
-                <span>Estimated GST</span>
-                <span className="font-bold text-[#18181B]">₹{summary.taxAmount.toFixed(2)}</span>
-              </div>
-            )}
-            {summary.deliveryFee > 0 && (
-              <div className="flex justify-between text-[#52525B]">
-                <span>Delivery Fee</span>
-                <span className="font-bold text-[#18181B]">₹{summary.deliveryFee.toFixed(2)}</span>
-              </div>
-            )}
             <div className="flex justify-between text-base font-black text-[#18181B] pt-2 border-t border-[#F2EEE8]">
-              <span>Total</span>
-              <span>₹{summary.grandTotal.toFixed(2)}</span>
+              <span>Items Total</span>
+              <span>₹{summary.subTotal.toFixed(2)}</span>
             </div>
           </div>
 
           <button
             type="button"
-            onClick={() => navigate('/checkout')}
-            className="w-full py-3.5 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+            onClick={() => navigate(isTableOrder ? '/checkout' : '/delivery')}
+            className="hidden lg:inline-flex w-full py-3.5 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-sm font-extrabold items-center justify-center gap-2 shadow-sm cursor-pointer"
           >
-            <span>Proceed to Checkout</span>
+            <span>{isTableOrder ? 'Proceed to Checkout' : 'Choose Delivery & Checkout'}</span>
             <ArrowRight className="w-4 h-4 text-white" />
           </button>
         </div>
       </aside>
+      </div>
+
+      {/* Mobile Sticky Bottom Cart Bar (sits cleanly above MobileBottomDock) */}
+      <div className="lg:hidden fixed bottom-[76px] md:bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#EAE5DC] px-4 py-2.5 shadow-lg">
+        <div className="max-w-xl mx-auto flex items-center justify-between gap-3">
+          <div>
+            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#747878]">
+              Items Total ({summary.itemCount})
+            </div>
+            <div className="text-base font-black text-[#18181B] tabular-nums">
+              ₹{summary.subTotal.toFixed(2)}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate(isTableOrder ? '/checkout' : '/delivery')}
+            className="flex-1 max-w-[240px] h-11 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-colors"
+          >
+            <span>{isTableOrder ? 'Checkout' : 'Choose Delivery'}</span>
+            <ArrowRight className="w-4 h-4 text-white" />
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

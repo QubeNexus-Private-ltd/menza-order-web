@@ -20,9 +20,28 @@ export interface WhatsAppReceiptData {
   gstNumber?: string | null;
   fssaiNumber?: string | null;
   deliveryAddress?: string;
+  isHomeDelivery?: boolean;
+  cgstPercentage?: number;
+  sgstPercentage?: number;
   deliveryFee?: number;
   deliveryGstAmount?: number;
+  deliveryCgstAmount?: number;
+  deliverySgstAmount?: number;
+  deliveryIgstAmount?: number;
+  deliveryGstPercentage?: number;
   platformFee?: number;
+  platformFeeGstAmount?: number;
+  platformFeeCgstAmount?: number;
+  platformFeeSgstAmount?: number;
+  platformFeeIgstAmount?: number;
+  platformFeeGstPercentage?: number;
+  isEcoSection95?: boolean;
+  ecoGstNumber?: string | null;
+  invoiceNumber?: string | null;
+  foodInvoiceNumber?: string | null;
+  platformInvoiceNumber?: string | null;
+  platformLegalName?: string | null;
+  platformGstin?: string | null;
 }
 
 export class OrderWhatsAppService {
@@ -88,16 +107,40 @@ export class OrderWhatsAppService {
     const billUrl = receiptData.billUrl || `${origin}/bill/${cleanOrderId}`;
 
     const cleanGst = (receiptData.gstNumber || '').trim();
-    const hasGstBifurcation = Boolean(cleanGst && (receiptData.cgst ?? 0) > 0 && (receiptData.sgst ?? 0) > 0);
+    const isHomeDelivery = Boolean(receiptData.isHomeDelivery || receiptData.orderType?.toLowerCase().includes('delivery'));
+    const isSelfPickup = Boolean(
+      !isHomeDelivery &&
+        (receiptData.orderType?.toLowerCase().includes('pickup') ||
+          receiptData.orderType?.toLowerCase().includes('takeaway'))
+    );
+    const isPlatformBilledOrder = Boolean(
+      isHomeDelivery || isSelfPickup || receiptData.isEcoSection95 || Number(receiptData.platformFee || 0) > 0
+    );
+    const hasGstBifurcation = Boolean(
+      (cleanGst || (isPlatformBilledOrder && receiptData.isEcoSection95)) &&
+        ((receiptData.cgst ?? 0) > 0 || (receiptData.sgst ?? 0) > 0)
+    );
+    const deliveryFee = isHomeDelivery ? Number(receiptData.deliveryFee || 0) : 0;
+    const deliveryGst = isHomeDelivery ? Number(receiptData.deliveryGstAmount || 0) : 0;
+    const platformFee = Number(receiptData.platformFee || 0);
+    const platformFeeGst = Number(receiptData.platformFeeGstAmount || 0);
+    const hasPlatformInvoice =
+      isPlatformBilledOrder && (deliveryFee > 0 || platformFee > 0 || deliveryGst > 0 || platformFeeGst > 0);
+    const platformName = receiptData.platformLegalName || 'Qubenexus Technologies Private Limited';
+    const platformGstin = receiptData.platformGstin || receiptData.ecoGstNumber || '';
 
+    const displayFoodInvoice = receiptData.foodInvoiceNumber || receiptData.invoiceNumber || cleanOrderId;
     const lines: string[] = [
       `*${receiptData.restaurantName}*`,
       hasGstBifurcation
-        ? `🧾 *Tax Invoice / Bill: Order #${cleanOrderId}*`
-        : `🧾 *Bill / Receipt: Order #${cleanOrderId}*`,
+        ? `🧾 *${isPlatformBilledOrder ? 'Food Tax Invoice (u/s 9(5))' : 'Tax Invoice / Bill'}: #${displayFoodInvoice}*`
+        : `🧾 *Bill / Receipt: #${displayFoodInvoice}*`,
     ];
 
-    if (receiptData.tableName) {
+    const hasRealTable =
+      Boolean(receiptData.tableName) &&
+      !/self\s*pickup|takeaway|home\s*delivery|no\s*table/i.test(String(receiptData.tableName || ''));
+    if (hasRealTable) {
       lines.push(`📍 Table: ${receiptData.tableName}${receiptData.orderType ? ` (${receiptData.orderType})` : ''}`);
     } else if (receiptData.orderType) {
       lines.push(`📦 Type: ${receiptData.orderType}`);
@@ -108,6 +151,12 @@ export class OrderWhatsAppService {
     }
     if (receiptData.deliveryAddress) {
       lines.push(`📍 Delivery Address: ${receiptData.deliveryAddress}`);
+    }
+    if (cleanGst) {
+      lines.push(`🏛️ Restaurant GSTIN: ${cleanGst}`);
+    }
+    if (isPlatformBilledOrder && receiptData.isEcoSection95 && platformGstin) {
+      lines.push(`🏛️ ECO GSTIN (u/s 9(5)): ${platformGstin}`);
     }
     if (receiptData.fssaiNumber) {
       lines.push(`🍽️ FSSAI Lic.: ${receiptData.fssaiNumber}`);
@@ -120,34 +169,57 @@ export class OrderWhatsAppService {
     }
 
     if (receiptData.subTotal && receiptData.subTotal > 0) {
-      lines.push(`Subtotal: ₹${receiptData.subTotal.toFixed(2)}`);
+      lines.push(`Food Subtotal: ₹${receiptData.subTotal.toFixed(2)}`);
     }
 
-    if (hasGstBifurcation) {
-      const tax = receiptData.taxAmount ?? ((receiptData.cgst || 0) + (receiptData.sgst || 0));
-      if (tax > 0) {
-        lines.push(`Taxes (CGST+SGST): ₹${tax.toFixed(2)}`);
-      }
+    const foodTax = receiptData.taxAmount ?? ((receiptData.cgst || 0) + (receiptData.sgst || 0));
+    if (hasGstBifurcation && foodTax > 0) {
+      lines.push(
+        `Food GST (${receiptData.cgstPercentage ?? 2.5}% CGST + ${receiptData.sgstPercentage ?? 2.5}% SGST): ₹${foodTax.toFixed(2)}`
+      );
     } else {
-      lines.push(`_Net total is inclusive of all taxes_`);
-    }
-
-    if (receiptData.deliveryFee && receiptData.deliveryFee > 0) {
-      lines.push(`Delivery Fee: ₹${Number(receiptData.deliveryFee).toFixed(2)}`);
-    }
-    if (receiptData.deliveryGstAmount && receiptData.deliveryGstAmount > 0) {
-      lines.push(`Delivery GST (5%): ₹${Number(receiptData.deliveryGstAmount).toFixed(2)}`);
-    }
-    if (receiptData.platformFee && receiptData.platformFee > 0) {
-      lines.push(`Platform Fee: ₹${Number(receiptData.platformFee).toFixed(2)}`);
+      lines.push(`_Food total is inclusive of all taxes_`);
     }
 
     if (receiptData.discountAmount && receiptData.discountAmount > 0) {
       lines.push(`Discount: -₹${receiptData.discountAmount.toFixed(2)}`);
     }
 
+    if (hasPlatformInvoice) {
+      const foodInvoiceTotal = Math.max(
+        0,
+        Number(receiptData.subTotal || 0) - Number(receiptData.discountAmount || 0) + foodTax
+      );
+      lines.push(`*Food Invoice Total: ₹${foodInvoiceTotal.toFixed(2)}*`);
+      lines.push('--------------------------------');
+      lines.push(`*2. ${platformName}*`);
+      lines.push(`🧾 *Service Invoice: #${receiptData.platformInvoiceNumber || `INV-PF-${cleanOrderId}`}*`);
+      if (platformGstin) {
+        lines.push(`🏛️ GSTIN: ${platformGstin}`);
+      }
+      if (deliveryFee > 0 || deliveryGst > 0) {
+        lines.push(`Delivery Fee (SAC 996812): ₹${deliveryFee.toFixed(2)}`);
+        if (deliveryGst > 0) {
+          const isDelIgst = Number(receiptData.deliveryIgstAmount || 0) > 0;
+          lines.push(
+            `Delivery GST (${receiptData.deliveryGstPercentage || 18}% ${isDelIgst ? 'IGST' : 'CGST+SGST'}): ₹${deliveryGst.toFixed(2)}`
+          );
+        }
+      }
+      if (platformFee > 0) {
+        lines.push(`Platform Fee (SAC 998599): ₹${platformFee.toFixed(2)}`);
+        if (platformFeeGst > 0) {
+          const isPfIgst = Number(receiptData.platformFeeIgstAmount || 0) > 0;
+          lines.push(
+            `Platform Fee GST (${receiptData.platformFeeGstPercentage || 18}% ${isPfIgst ? 'IGST' : 'CGST+SGST'}): ₹${platformFeeGst.toFixed(2)}`
+          );
+        }
+      }
+    }
+
     const payStatus = receiptData.paymentStatus ? ` (${receiptData.paymentStatus.toUpperCase()})` : '';
-    lines.push(`*Grand Total: ₹${Number(receiptData.grandTotal || 0).toFixed(2)}${payStatus}*`);
+    lines.push('--------------------------------');
+    lines.push(`*Total Paid: ₹${Number(receiptData.grandTotal || 0).toFixed(2)}${payStatus}*`);
 
     if (receiptData.paymentMode) {
       lines.push(`Payment Mode: ${receiptData.paymentMode}`);

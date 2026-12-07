@@ -8,7 +8,6 @@ import {
   Package,
   QrCode,
   Search,
-  ShoppingCart,
   User,
   UtensilsCrossed,
   X,
@@ -26,13 +25,10 @@ export default function MarketplaceNavbar() {
     activeTable,
     activeTableId,
     storeOperatingStatus,
-    cartItems,
     localOrders,
     activeOrder,
     setScannerOpen,
     setLocationModalOpen,
-    setAuthModalOpen,
-    setCartDrawerOpen,
     setWaiterOpen,
   } = useMarketplace();
 
@@ -48,7 +44,6 @@ export default function MarketplaceNavbar() {
     }
   }, [location.pathname, location.search]);
 
-  const totalCartItems = cartItems.reduce((sum, it) => sum + Number(it?.quantity || 0), 0);
   const activeOrdersCount = (() => {
     const seen = new Set<number>();
     [...(activeOrder ? [activeOrder] : []), ...localOrders].forEach((o: any) => {
@@ -64,6 +59,8 @@ export default function MarketplaceNavbar() {
     Boolean(catalog) &&
     (location.pathname.startsWith('/store') ||
       location.pathname.startsWith('/dinein') ||
+      location.pathname === '/delivery' ||
+      location.pathname.startsWith('/addresses') ||
       location.pathname === '/checkout' ||
       location.pathname === '/cart');
 
@@ -82,9 +79,12 @@ export default function MarketplaceNavbar() {
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-[#E7E1DA] shadow-2xs">
-      {/* Main Amazon/Flipkart-Style Marketplace Top Bar */}
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center gap-2.5 sm:gap-4">
+    <header
+      className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-[#E0DDD8] shadow-2xs"
+      style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+    >
+      {/* Compact Horizontal App-Style Marketplace Navigation Bar */}
+      <div className="max-w-[1320px] mx-auto px-3 sm:px-6 h-16 flex items-center gap-2 sm:gap-3.5">
         {/* Brand Logo -> Always returns to Marketplace Home */}
         <Link
           to="/"
@@ -95,26 +95,26 @@ export default function MarketplaceNavbar() {
             <UtensilsCrossed className="w-4.5 h-4.5" />
           </div>
           <div className="hidden sm:block leading-tight">
-            <div className="text-base font-black tracking-tight text-[#18181B]">
+            <div className="font-display text-[19px] font-bold tracking-tight text-[#191715] leading-none">
               Menza<span className="text-[#D33401]">Order</span>
             </div>
-            <div className="text-[10px] font-bold text-[#747878] uppercase tracking-wider">
-              Direct Food & Dining
+            <div className="text-[9.5px] font-bold text-[#747878] uppercase tracking-[0.14em] mt-1">
+              Direct Dining &amp; Delivery
             </div>
           </div>
         </Link>
 
-        {/* Deliver-To Selector Pill (Amazon-style) */}
+        {/* Deliver-To Selector Pill */}
         <button
           type="button"
           onClick={() => setLocationModalOpen(true)}
-          className="hidden md:flex items-center gap-2 rounded-xl border border-[#EAE5DC] bg-[#FAF7F2] hover:border-[#D33401]/40 px-3 py-1.5 text-left max-w-[210px] shrink-0 transition-colors cursor-pointer"
+          className="hidden md:flex items-center gap-2 rounded-xl border border-[#E0DDD8] bg-[#FAF7F2] hover:border-[#D33401]/45 px-3 py-1.5 text-left max-w-[210px] shrink-0 transition-colors cursor-pointer"
           aria-label="Change delivery location"
         >
           <MapPin className="w-4 h-4 text-[#D33401] shrink-0" />
           <div className="min-w-0">
             <div className="text-[10px] font-bold text-[#747878] leading-none">Deliver to</div>
-            <div className="text-xs font-extrabold text-[#18181B] truncate flex items-center gap-0.5 mt-0.5">
+            <div className="text-xs font-extrabold text-[#191715] truncate flex items-center gap-0.5 mt-0.5">
               <span className="truncate">
                 {customerLocation?.label || 'Set Delivery Area'}
               </span>
@@ -161,23 +161,27 @@ export default function MarketplaceNavbar() {
             type="button"
             onClick={() => setScannerOpen(true)}
             aria-label="Scan restaurant QR code"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#EAE5DC] bg-white hover:bg-[#FAF7F2] px-2.5 sm:px-3 py-2 text-xs font-bold text-[#18181B] transition-colors cursor-pointer"
+            className="hidden md:inline-flex items-center gap-1.5 rounded-xl border border-[#EAE5DC] bg-white hover:bg-[#FAF7F2] px-3 py-2 text-xs font-bold text-[#18181B] transition-colors cursor-pointer"
           >
             <QrCode className="w-4 h-4 text-[#D33401]" />
             <span className="hidden lg:inline">Scan QR</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setAuthModalOpen(true)}
-            aria-label={savedCustomer ? 'Account settings' : 'Sign in'}
-            className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-[#EAE5DC] bg-white hover:bg-[#FAF7F2] px-3 py-2 text-xs font-bold text-[#18181B] transition-colors cursor-pointer max-w-[140px]"
+          <Link
+            to={savedCustomer ? '/profile' : '/signin'}
+            state={
+              savedCustomer
+                ? undefined
+                : { returnTo: `${location.pathname}${location.search}` }
+            }
+            aria-label={savedCustomer ? 'Account profile' : 'Sign in'}
+            className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-[#EAE5DC] bg-white hover:bg-[#FAF7F2] px-3 py-2 text-xs font-bold text-[#18181B] transition-colors max-w-[140px] no-underline"
           >
             <User className="w-4 h-4 text-[#747878] shrink-0" />
             <span className="truncate">
               {savedCustomer?.name ? savedCustomer.name.split(' ')[0] : 'Sign In'}
             </span>
-          </button>
+          </Link>
 
           <Link
             to="/orders"
@@ -192,25 +196,16 @@ export default function MarketplaceNavbar() {
               </span>
             )}
           </Link>
-
-          <button
-            type="button"
-            onClick={() => setCartDrawerOpen(true)}
-            aria-label={`Open cart with ${totalCartItems} items`}
-            className="relative inline-flex items-center gap-1.5 rounded-xl bg-[#18181B] hover:bg-[#27272A] text-white px-3 py-2 text-xs font-extrabold transition-colors cursor-pointer"
-          >
-            <ShoppingCart className="w-4 h-4" />
-            <span className="hidden sm:inline">Cart</span>
-            <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[#D33401] text-[10px] font-black text-white">
-              {totalCartItems}
-            </span>
-          </button>
         </div>
       </div>
 
-      {/* Mobile Location Sub-bar + Active Restaurant Context Breadcrumb */}
-      <div className="border-t border-[#F2EEE8] bg-[#FAF7F2]">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-1.5 flex items-center justify-between gap-3 text-xs">
+      {/* Mobile Location Sub-bar or Active Restaurant Context Breadcrumb */}
+      <div
+        className={`border-t border-[#ECE7DF] bg-[#FAF7F2] ${
+          isStoreContext ? '' : 'md:hidden'
+        }`}
+      >
+        <div className="max-w-[1320px] mx-auto px-3 sm:px-6 py-1.5 flex items-center justify-between gap-3 text-xs">
           {isStoreContext ? (
             <div className="flex items-center gap-2 min-w-0">
               <button
@@ -259,14 +254,8 @@ export default function MarketplaceNavbar() {
             </button>
           )}
 
-          <div className="hidden md:flex items-center gap-3 text-[11px] font-semibold text-[#747878]">
-            {!isStoreContext && (
-              <span>Zero middleman markups • Direct restaurant prices & live kitchen tracking</span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0 ml-auto">
-            {isStoreContext && tableDisplay && (
+          {isStoreContext && tableDisplay && (
+            <div className="flex items-center gap-2 shrink-0 ml-auto">
               <button
                 type="button"
                 onClick={() => setWaiterOpen(true)}
@@ -275,16 +264,8 @@ export default function MarketplaceNavbar() {
                 <Bell className="w-3 h-3" />
                 <span>Call Waiter / Bill</span>
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setAuthModalOpen(true)}
-              className="sm:hidden inline-flex items-center gap-1 text-[11px] font-bold text-[#3F3F46] cursor-pointer"
-            >
-              <User className="w-3.5 h-3.5" />
-              <span>{savedCustomer?.name ? savedCustomer.name.split(' ')[0] : 'Sign In'}</span>
-            </button>
-          </div>
+            </div>
+          )}
         </div>
       </div>
     </header>

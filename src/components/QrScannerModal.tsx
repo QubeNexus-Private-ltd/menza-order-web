@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Camera, AlertCircle, RefreshCw, Keyboard } from 'lucide-react';
+import { X, Camera, AlertCircle, RefreshCw, Keyboard, ClipboardPaste } from 'lucide-react';
 import { Html5Qrcode, Html5QrcodeScannerState } from 'html5-qrcode';
 import { parseMenzaQrText } from '@shared/qrUtils';
+import { readClipboardTextSafe, requestHostCameraPermission } from '../utils/platformBridge';
 
 export interface QrScannerModalProps {
   visible: boolean;
@@ -58,6 +59,7 @@ export default function QrScannerModal({
     setCameraError(null);
     setScanError(null);
     hasScannedRef.current = false;
+    requestHostCameraPermission();
 
     try {
       const readerEl = document.getElementById('qr-reader');
@@ -244,8 +246,29 @@ export default function QrScannerModal({
                   if (scanError) setScanError(null);
                 }}
                 placeholder="Paste link or store ID..."
-                className="flex-1 rounded-xl bg-white/10 border border-white/15 px-3 py-2 text-base sm:text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#D33401]"
+                className="flex-1 min-w-0 rounded-xl bg-white/10 border border-white/15 px-3 py-2 text-base sm:text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#D33401]"
               />
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await readClipboardTextSafe();
+                  if (res.text) {
+                    setManualInput(res.text);
+                    setScanError(null);
+                  } else {
+                    setScanError(
+                      res.blocked
+                        ? 'Clipboard access blocked. Paste directly into the box.'
+                        : 'Clipboard is empty.'
+                    );
+                  }
+                }}
+                aria-label="Paste from clipboard"
+                className="px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white transition-colors shrink-0 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <ClipboardPaste className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Paste</span>
+              </button>
               <button
                 type="submit"
                 className="px-4 py-2 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-xs font-extrabold text-white transition-colors shrink-0 cursor-pointer"

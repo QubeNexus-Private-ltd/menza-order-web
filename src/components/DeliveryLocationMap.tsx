@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Loader2, MapPin, Search, X } from 'lucide-react';
+import { Loader2, LocateFixed, MapPin, Search, X } from 'lucide-react';
 import ENV from '../config/env';
 import { usePlaceSearch } from '../hooks/usePlaceSearch';
 import {
@@ -21,6 +21,9 @@ export interface DeliveryLocationMapProps {
   onChangeLocation?: (lat: number, lng: number) => void;
   height?: number;
   showSearchBar?: boolean;
+  hideFooter?: boolean;
+  onDetectGps?: () => void;
+  locatingGps?: boolean;
 }
 
 const createLeafletPinIcon = (color: string, label: string) =>
@@ -44,6 +47,9 @@ export default function DeliveryLocationMap({
   onChangeLocation,
   height = 195,
   showSearchBar = true,
+  hideFooter = false,
+  onDetectGps,
+  locatingGps = false,
 }: DeliveryLocationMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const onChangeRef = useRef(onChangeLocation);
@@ -375,35 +381,26 @@ export default function DeliveryLocationMap({
   const googleMapsUrl = `https://www.google.com/maps/search/?api=1&query=${latitude},${longitude}`;
 
   return (
-    <div
-      style={{
-        marginTop: 8,
-        marginBottom: 8,
-        borderRadius: 12,
-        overflow: 'visible',
-        border: '1px solid #93c5fd',
-        backgroundColor: '#f8fafc',
-      }}
-    >
+    <div className="rounded-2xl border border-[#EAE5DC] bg-[#FAF7F2] overflow-visible shadow-2xs">
       {showSearchBar && onChangeLocation && (
-        <div className="relative p-2 bg-white border-b border-blue-100 rounded-t-xl">
+        <div className="relative p-2.5 bg-white border-b border-[#EAE5DC] rounded-t-2xl">
           <div className="relative flex items-center">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
+            <Search className="w-4 h-4 text-[#747878] absolute left-3 pointer-events-none" />
             <input
               type="text"
               value={placeSearch.query}
               onChange={(e) => placeSearch.setQuery(e.target.value)}
               placeholder="Search street, area, landmark, or pincode..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-8 py-1.5 text-base sm:text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none"
+              className="w-full h-10 rounded-xl border border-[#E0DDD8] bg-[#FAF7F2] pl-9 pr-9 text-base sm:text-xs font-medium text-[#18181B] placeholder:text-[#747878] focus:border-[#D33401] focus:bg-white focus:outline-none transition-colors"
             />
             {placeSearch.searching ? (
-              <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin absolute right-2.5" />
+              <Loader2 className="w-4 h-4 text-[#D33401] animate-spin absolute right-3" />
             ) : placeSearch.query ? (
               <button
                 type="button"
                 onClick={placeSearch.clear}
                 aria-label="Clear address search"
-                className="absolute right-2 p-0.5 text-slate-400 hover:text-slate-700"
+                className="absolute right-2.5 p-1 rounded-full text-[#747878] hover:text-[#18181B] hover:bg-[#F2EEE8] cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -411,7 +408,7 @@ export default function DeliveryLocationMap({
           </div>
 
           {placeSearch.results.length > 0 && (
-            <div className="mt-1.5 max-h-44 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg divide-y divide-slate-100 z-30 relative">
+            <div className="absolute left-2.5 right-2.5 top-full mt-1 max-h-56 overflow-y-auto rounded-xl border border-[#EAE5DC] bg-white shadow-xl divide-y divide-[#F2EEE8] z-40">
               {placeSearch.results.map((item) => (
                 <button
                   key={item.id}
@@ -423,12 +420,12 @@ export default function DeliveryLocationMap({
                       placeSearch.clear();
                     }
                   }}
-                  className="w-full text-left px-2.5 py-2 hover:bg-blue-50 flex items-start gap-2 transition-colors"
+                  className="w-full text-left px-3 py-2.5 hover:bg-[#FFF7F4] flex items-start gap-2.5 transition-colors cursor-pointer"
                 >
-                  <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0 mt-0.5" />
+                  <MapPin className="w-4 h-4 text-[#D33401] shrink-0 mt-0.5" />
                   <div className="min-w-0">
-                    <div className="text-xs font-bold text-slate-900 truncate">{item.shortLabel}</div>
-                    <div className="text-[10.5px] text-slate-500 truncate">{item.displayName}</div>
+                    <div className="text-xs font-bold text-[#18181B] truncate">{item.shortLabel}</div>
+                    <div className="text-[11px] text-[#747878] truncate">{item.displayName}</div>
                   </div>
                 </button>
               ))}
@@ -438,45 +435,53 @@ export default function DeliveryLocationMap({
       )}
 
       <div
-        ref={containerRef}
-        style={{
-          width: '100%',
-          height,
-          position: 'relative',
-          zIndex: 1,
-        }}
-      />
-      <div
-        className="rounded-b-xl"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 8,
-          padding: '6px 10px',
-          backgroundColor: '#f8fafc',
-          borderTop: '1px solid #cbd5e1',
-          fontSize: 11,
-          color: '#334155',
-        }}
+        className={`relative overflow-hidden ${!showSearchBar || !onChangeLocation ? 'rounded-t-2xl' : ''} ${
+          hideFooter ? 'rounded-b-2xl' : ''
+        }`}
+        style={{ height }}
       >
-        <span style={{ fontWeight: 600 }}>
-          📍 Search above, tap map, or drag pin to set drop point
-        </span>
-        <a
-          href={googleMapsUrl}
-          target="_blank"
-          rel="noopener noreferrer"
+        <div
+          ref={containerRef}
           style={{
-            color: '#1d4ed8',
-            fontWeight: 700,
-            textDecoration: 'none',
-            whiteSpace: 'nowrap',
+            width: '100%',
+            height: '100%',
+            position: 'relative',
+            zIndex: 1,
           }}
-        >
-          Open Maps ↗
-        </a>
+        />
+
+        {onDetectGps && (
+          <button
+            type="button"
+            onClick={onDetectGps}
+            disabled={locatingGps}
+            className="absolute right-3 bottom-3 z-20 inline-flex items-center gap-1.5 rounded-full bg-white/95 backdrop-blur-xs border border-[#EAE5DC] shadow-md px-3.5 py-2 text-xs font-extrabold text-[#18181B] hover:border-[#D33401] hover:text-[#D33401] transition-all cursor-pointer disabled:opacity-60"
+          >
+            {locatingGps ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D33401]" />
+            ) : (
+              <LocateFixed className="w-3.5 h-3.5 text-[#D33401]" />
+            )}
+            <span>{locatingGps ? 'Locating...' : 'Use current location'}</span>
+          </button>
+        )}
       </div>
+
+      {!hideFooter && (
+        <div className="rounded-b-2xl flex items-center justify-between gap-2 px-3 py-2 bg-[#FAF7F2] border-t border-[#EAE5DC] text-[11px] text-[#52525B]">
+          <span className="font-medium truncate">
+            Tap map or drag pin to adjust exact drop point
+          </span>
+          <a
+            href={googleMapsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[#D33401] font-bold hover:underline shrink-0"
+          >
+            Open Maps ↗
+          </a>
+        </div>
+      )}
     </div>
   );
 }

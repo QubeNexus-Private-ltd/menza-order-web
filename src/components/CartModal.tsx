@@ -44,6 +44,10 @@ import { ENV } from '../config/env';
 import { logger } from '../services/logger';
 import { openRazorpayCheckout } from '../services/razorpayPayment';
 import DeliveryLocationMap from './DeliveryLocationMap';
+import {
+  calculateCartPricingSummary,
+  resolveIndianStateCode,
+} from '@shared/cartUtils';
 
 interface ItemImageWithFallbackProps {
   uri?: string;
@@ -392,8 +396,7 @@ export default function CartModal({
   const allowDeliveryOption = Boolean(
     !isTableOrder &&
     !isDynamicQr &&
-    !activeTable &&
-    catalog?.isDeliveryEnabled
+    !activeTable
   );
   const isDeliveryOrder = Boolean(allowDeliveryOption && Number(orderTypeId) === 3);
 
@@ -756,34 +759,6 @@ export default function CartModal({
   );
   const taxableAmount = Math.max(0, subTotal - discountAmount);
 
-  // GST calculation rule: If gstNumber is not present, no GST is calculated (0 tax).
-  // If gstNumber is present, calculate GST as per restaurant configuration.
-  const rawGst = cart?.gstNumber || catalog?.gstNumber || null;
-  const cleanGstNumber = typeof rawGst === 'string' && rawGst.trim().length > 0 ? rawGst.trim() : null;
-  const hasGst = Boolean(cleanGstNumber);
-
-  const cgstPercentage = hasGst
-    ? Number(cart?.cgstPercentage ?? catalog?.cgstPercentage ?? 2.5)
-    : 0;
-  const sgstPercentage = hasGst
-    ? Number(cart?.sgstPercentage ?? catalog?.sgstPercentage ?? 2.5)
-    : 0;
-
-  // CGST and SGST calculation: use cart if > 0 and hasGst, otherwise compute from taxableAmount
-  const cgst = hasGst
-    ? (Number(cart?.cgstAmount ?? 0) > 0
-        ? Number(cart.cgstAmount)
-        : Math.round(taxableAmount * (cgstPercentage / 100) * 100) / 100)
-    : 0;
-
-  const sgst = hasGst
-    ? (Number(cart?.sgstAmount ?? 0) > 0
-        ? Number(cart.sgstAmount)
-        : Math.round(taxableAmount * (sgstPercentage / 100) * 100) / 100)
-    : 0;
-
-  const taxAmount = hasGst ? Math.round((cgst + sgst) * 100) / 100 : 0;
-
   /* Home Delivery Location, Saved Addresses & Serviceability State */
   const [savedAddresses, setSavedAddresses] = useState<any[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<number | 'gps' | null>(null);
@@ -792,6 +767,7 @@ export default function CartModal({
   const [deliveryHouseFlat, setDeliveryHouseFlat] = useState<string>('');
   const [deliveryLandmark, setDeliveryLandmark] = useState<string>('');
   const [deliveryCity, setDeliveryCity] = useState<string>('');
+  const [deliveryState, setDeliveryState] = useState<string>(() => catalog?.stateName || '');
   const [deliveryPincode, setDeliveryPincode] = useState<string>('');
   const [deliveryLat, setDeliveryLat] = useState<number | null>(() => api.getLastCustomerLocation()?.lat ?? null);
   const [deliveryLng, setDeliveryLng] = useState<number | null>(() => api.getLastCustomerLocation()?.lng ?? null);
@@ -801,6 +777,32 @@ export default function CartModal({
   const [serviceability, setServiceability] = useState<any>(null);
   const [checkingServiceability, setCheckingServiceability] = useState<boolean>(false);
   const [savingAddress, setSavingAddress] = useState<boolean>(false);
+
+  const rawGst = cart?.gstNumber || catalog?.gstNumber || null;
+  const cleanGstNumber = typeof rawGst === 'string' && rawGst.trim().length > 0 ? rawGst.trim() : null;
+
+  const isThisTableCtx = Boolean(isTableOrder || isDynamicQr || activeTable);
+  const pricingSummary = calculateCartPricingSummary(
+    activeCartItems,
+    catalog ? { ...catalog, gstNumber: cleanGstNumber ?? catalog.gstNumber } : catalog,
+    orderTypeId,
+    isThisTableCtx,
+    discountAmount,
+    serviceability?.deliveryFee ?? null,
+    {
+      serviceability,
+      useApiDeliveryFeeOnly: true,
+      customerState: deliveryState,
+      envConfig: ENV,
+    }
+  );
+  const hasFoodGst = pricingSummary.taxAmount > 0;
+  const hasGst = Boolean(cleanGstNumber) || hasFoodGst;
+  const cgstPercentage = pricingSummary.cgstPercentage;
+  const sgstPercentage = pricingSummary.sgstPercentage;
+  const cgst = pricingSummary.cgstAmount;
+  const sgst = pricingSummary.sgstAmount;
+  const taxAmount = pricingSummary.taxAmount;
 
   useEffect(() => {
     if (!visible || !isDeliveryOrder) return;
@@ -840,11 +842,13 @@ export default function CartModal({
     let active = true;
     setCheckingServiceability(true);
     api.checkDeliveryServiceability({
-      encryptedRestaurantId: catalog?.encryptedRestaurantId || '',
-      restaurantId: catalog?.restaurantId || null,
+      encryptedRestaurantId: catalog?.encryptedRestaurantId || activeCartItems[0]?.encryptedRestaurantId || '',
+      restaurantId: catalog?.restaurantId || activeCartItems[0]?.restaurantId || null,
       customerLat: deliveryLat,
       customerLng: deliveryLng,
       orderSubTotal: taxableAmount,
+      customerState: deliveryState || null,
+      customerStateCode: resolveIndianStateCode(deliveryState) || null,
     }).then((res) => {
       if (active && res) setServiceability(res);
     }).catch(() => {
@@ -853,7 +857,7 @@ export default function CartModal({
       if (active) setCheckingServiceability(false);
     });
     return () => { active = false; };
-  }, [visible, isDeliveryOrder, deliveryLat, deliveryLng, taxableAmount, catalog?.encryptedRestaurantId, catalog?.restaurantId]);
+  }, [visible, isDeliveryOrder, deliveryLat, deliveryLng, taxableAmount, deliveryState, catalog?.encryptedRestaurantId, catalog?.restaurantId]);
 
   const handleSelectSavedAddress = (addr: any) => {
     setSelectedAddressId(addr.id || null);
@@ -862,6 +866,7 @@ export default function CartModal({
     setDeliveryHouseFlat(addr.houseFlatFloor || '');
     setDeliveryLandmark(addr.landmark || '');
     setDeliveryCity(addr.city || '');
+    if (addr.state) setDeliveryState(addr.state);
     setDeliveryPincode(addr.pincode || '');
     if (typeof addr.latitude === 'number' && typeof addr.longitude === 'number') {
       setDeliveryLat(addr.latitude);
@@ -882,9 +887,11 @@ export default function CartModal({
         const data = await resp.json();
         const addr = data?.address || {};
         const city = addr.city || addr.town || addr.village || addr.state_district || '';
+        const state = addr.state || '';
         const postcode = addr.postcode || '';
         const formatted = data?.display_name || '';
         if (city) setDeliveryCity(city);
+        if (state) setDeliveryState(state);
         if (postcode) setDeliveryPincode(postcode);
         if (formatted) {
           setDeliveryAddressText((prev) =>
@@ -989,47 +996,31 @@ export default function CartModal({
     } catch {}
   };
 
-  const rawCatalogDeliveryFee = Number(catalog?.deliveryFee ?? 0);
-  const freeDeliveryThreshold = Number(catalog?.freeDeliveryAbove ?? 0);
-  const minDeliveryOrderAmount = Number(serviceability?.minDeliveryOrderAmount ?? catalog?.minDeliveryOrderAmount ?? 0);
-  const fallbackDeliveryFee =
-    freeDeliveryThreshold > 0 && taxableAmount >= freeDeliveryThreshold
-      ? 0
-      : rawCatalogDeliveryFee;
+  const freeDeliveryThreshold = pricingSummary.freeDeliveryAbove;
+  const minDeliveryOrderAmount = pricingSummary.minDeliveryOrderAmount;
+  const deliveryFee = pricingSummary.deliveryFee;
+  const deliveryGstAmount = pricingSummary.deliveryGstAmount;
+  const platformFee = pricingSummary.platformFee;
+  const platformFeeGstAmount = pricingSummary.platformFeeGstAmount;
+  const totalTaxAmount = pricingSummary.totalTaxAmount;
 
-  const deliveryFee = isDeliveryOrder
-    ? Number(serviceability?.deliveryFee ?? fallbackDeliveryFee)
-    : 0;
-  const deliveryGstAmount =
-    isDeliveryOrder && hasGst && deliveryFee > 0
-      ? Number(
-          serviceability?.deliveryGstAmount ??
-            Math.round(deliveryFee * 0.05 * 100) / 100
-        )
-      : 0;
-  const platformFee = isDeliveryOrder
-    ? Number(serviceability?.platformFee ?? 10)
-    : Number(cart?.platformFee ?? 0);
-  const totalTaxAmount = Math.round((taxAmount + deliveryGstAmount) * 100) / 100;
-
-  // Strict business rule: Home delivery orders must ALWAYS be prepaid online.
-  const deliveryRequiresOnline = Boolean(isDeliveryOrder);
+  // Business policy: Home Delivery & Self-Pickup are prepaid online; Dine-In / Counter settle at counter.
+  const isSelfPickupOrder = !isThisTableCtx && Number(orderTypeId) === 2;
+  const deliveryRequiresOnline = Boolean(isDeliveryOrder || isSelfPickupOrder);
   const deliveryAllowsCod = false;
 
   useEffect(() => {
-    if (isDeliveryOrder) {
+    if (deliveryRequiresOnline) {
       if (paymentMethod !== activeOnlineGateway) {
         setPaymentMethod(activeOnlineGateway);
       }
     } else if (paymentMethod !== 'payatcounter') {
       setPaymentMethod('payatcounter');
     }
-  }, [isDeliveryOrder, paymentMethod, activeOnlineGateway]);
+  }, [deliveryRequiresOnline, paymentMethod, activeOnlineGateway]);
 
-  // Grand Total: strictly sum item GST + delivery fee + delivery GST (5%) + platform fee
-  const grandTotal = Math.round(
-    (taxableAmount + totalTaxAmount + deliveryFee + platformFee) * 100
-  ) / 100;
+  // Grand Total derived cleanly from shared GST calculation helper
+  const grandTotal = pricingSummary.grandTotal;
 
   const hasUnavailableItems =
     Boolean(cart?.hasUnavailableItems) ||
@@ -1348,11 +1339,26 @@ export default function CartModal({
       deliveryAddress: isDeliveryOrder ? (deliveryAddressText.trim() || deliveryHouseFlat.trim()) : null,
       deliveryHouseFlatFloor: isDeliveryOrder ? (deliveryHouseFlat.trim() || null) : null,
       deliveryLandmark: isDeliveryOrder ? (deliveryLandmark.trim() || null) : null,
+      deliveryState: isDeliveryOrder ? (deliveryState.trim() || null) : null,
+      deliveryStateCode: isDeliveryOrder ? pricingSummary.placeOfSupplyStateCode : null,
       deliveryLatitude: isDeliveryOrder ? deliveryLat : null,
       deliveryLongitude: isDeliveryOrder ? deliveryLng : null,
       deliveryFee: isDeliveryOrder ? deliveryFee : 0,
       deliveryGstAmount: isDeliveryOrder ? deliveryGstAmount : 0,
+      deliveryCgstAmount: isDeliveryOrder ? pricingSummary.deliveryCgstAmount : 0,
+      deliverySgstAmount: isDeliveryOrder ? pricingSummary.deliverySgstAmount : 0,
+      deliveryIgstAmount: isDeliveryOrder ? pricingSummary.deliveryIgstAmount : 0,
+      deliveryGstPercentage: isDeliveryOrder ? pricingSummary.deliveryGstPercentage : 0,
       platformFee,
+      platformFeeGstAmount: isDeliveryOrder ? platformFeeGstAmount : 0,
+      platformFeeCgstAmount: isDeliveryOrder ? pricingSummary.platformFeeCgstAmount : 0,
+      platformFeeSgstAmount: isDeliveryOrder ? pricingSummary.platformFeeSgstAmount : 0,
+      platformFeeIgstAmount: isDeliveryOrder ? pricingSummary.platformFeeIgstAmount : 0,
+      platformFeeGstPercentage: isDeliveryOrder ? pricingSummary.platformFeeGstPercentage : 0,
+      collectorType: pricingSummary.collectorType,
+      isEcoSection95: pricingSummary.isEcoSection95,
+      ecoGstNumber: isDeliveryOrder ? (catalog?.platformGstin || ENV.PLATFORM_GSTIN || null) : null,
+      placeOfSupplyStateCode: pricingSummary.placeOfSupplyStateCode,
       items: orderItems,
       deliveryType: isThisTableOrder ? 'Dine-In' : (isDeliveryOrder ? 'Delivery' : (orderTypeId === 1 ? 'Dine-In' : 'Takeaway / Counter')),
       paymentMode: 'CASH',
@@ -1367,12 +1373,14 @@ export default function CartModal({
       hardwareFingerprint: api.getHardwareFingerprint(),
       source: isThisTableOrder ? 'QR_DINEIN' : 'STORE_WEB',
       gstNumber: cleanGstNumber,
-      cgstPercentage: hasGst ? cgstPercentage : 0,
-      sgstPercentage: hasGst ? sgstPercentage : 0,
+      cgstPercentage: hasFoodGst ? cgstPercentage : 0,
+      sgstPercentage: hasFoodGst ? sgstPercentage : 0,
+      foodCgstPercentage: hasFoodGst ? cgstPercentage : 0,
+      foodSgstPercentage: hasFoodGst ? sgstPercentage : 0,
       subTotal,
-      cgstAmount: hasGst ? cgst : 0,
-      sgstAmount: hasGst ? sgst : 0,
-      taxAmount: totalTaxAmount,
+      cgstAmount: hasFoodGst ? cgst : 0,
+      sgstAmount: hasFoodGst ? sgst : 0,
+      taxAmount,
       totalAmount: grandTotal,
     };
 
@@ -1438,9 +1446,9 @@ export default function CartModal({
       }
     }
 
-    // Double-guard: Online Payment is enabled ONLY for Home Delivery orders
-    if (!isDeliveryOrder || isThisTableOrder || isDynamicQr) {
-      setErrorMsg('Online payment is available only for Home Delivery orders. Please pay at counter.');
+    // Double-guard: Online Payment is enabled for Home Delivery & Self-Pickup; Dine-In / Counter pay at counter
+    if (!deliveryRequiresOnline || isThisTableOrder || isDynamicQr) {
+      setErrorMsg('Online payment is available for Home Delivery and Self-Pickup orders. Please pay at counter for Dine-In / Counter orders.');
       setPaymentMethod('payatcounter');
       setProcessingPayment(false);
       return;
@@ -1517,14 +1525,15 @@ export default function CartModal({
           itemTotal: subTotal,
           orderAmount: subTotal,
           gstNumber: cleanGstNumber,
-          cgstPercentage: hasGst ? cgstPercentage : 0,
-          sgstPercentage: hasGst ? sgstPercentage : 0,
-          cgstAmount: hasGst ? cgst : 0,
-          sgstAmount: hasGst ? sgst : 0,
+          cgstPercentage: hasFoodGst ? cgstPercentage : 0,
+          sgstPercentage: hasFoodGst ? sgstPercentage : 0,
+          cgstAmount: hasFoodGst ? cgst : 0,
+          sgstAmount: hasFoodGst ? sgst : 0,
           deliveryFee: isDeliveryOrder ? deliveryFee : 0,
           deliveryGstAmount: isDeliveryOrder ? deliveryGstAmount : 0,
           platformFee,
-          taxAmount: totalTaxAmount,
+          platformFeeGstAmount: isDeliveryOrder ? platformFeeGstAmount : 0,
+          taxAmount,
           totalAmount: grandTotal,
           deviceId: api.getDeviceId(),
           hardwareFingerprint: api.getHardwareFingerprint(),
@@ -1725,11 +1734,11 @@ export default function CartModal({
           itemTotal: subTotal,
           orderAmount: subTotal,
           gstNumber: cleanGstNumber,
-          cgstPercentage: hasGst ? cgstPercentage : 0,
-          sgstPercentage: hasGst ? sgstPercentage : 0,
-          cgstAmount: hasGst ? cgst : 0,
-          sgstAmount: hasGst ? sgst : 0,
-          taxAmount: totalTaxAmount,
+          cgstPercentage: hasFoodGst ? cgstPercentage : 0,
+          sgstPercentage: hasFoodGst ? sgstPercentage : 0,
+          cgstAmount: hasFoodGst ? cgst : 0,
+          sgstAmount: hasFoodGst ? sgst : 0,
+          taxAmount,
           totalAmount: grandTotal,
           deviceId: api.getDeviceId(),
           hardwareFingerprint: api.getHardwareFingerprint(),
@@ -3020,8 +3029,8 @@ export default function CartModal({
                     Payment Method
                   </Text>
 
-                  {/* Online Payment (Razorpay / Cashfree Gateway) enabled ONLY for Home Delivery */}
-                  {!isTableOrder && !isDynamicQr && isDeliveryOrder && (
+                  {/* Online Payment (Razorpay / Cashfree Gateway) enabled for Home Delivery & Self-Pickup */}
+                  {!isTableOrder && !isDynamicQr && deliveryRequiresOnline && (
                     <TouchableOpacity
                       activeOpacity={0.8}
                       onPress={() => setPaymentMethod(activeOnlineGateway)}
@@ -3055,8 +3064,8 @@ export default function CartModal({
                     </TouchableOpacity>
                   )}
 
-                  {/* Pay at Counter / Cash on Delivery option */}
-                  {!(isDeliveryOrder && deliveryRequiresOnline && !deliveryAllowsCod) ? (
+                  {/* Pay at Counter option (Dine-In / Counter ONLY) */}
+                  {!deliveryRequiresOnline ? (
                     <TouchableOpacity
                       activeOpacity={0.8}
                       onPress={() => setPaymentMethod('payatcounter')}
@@ -3094,7 +3103,7 @@ export default function CartModal({
                   ) : (
                     <View style={{ marginTop: 8, padding: 10, borderRadius: 10, backgroundColor: '#fef3c7', borderWidth: 1, borderColor: '#fde68a' }}>
                       <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#92400e' }}>
-                        🔒 Prepaid online payment is required for home delivery orders.
+                        🔒 Prepaid online payment is required for {isDeliveryOrder ? 'home delivery' : 'self-pickup'} orders.
                       </Text>
                     </View>
                   )}
@@ -3179,7 +3188,7 @@ export default function CartModal({
                     </View>
                   ) : null}
 
-                  {hasGst && taxAmount > 0 ? (
+                  {taxAmount > 0 ? (
                     <>
                       <View
                         style={styles.summaryRow}
@@ -3187,11 +3196,9 @@ export default function CartModal({
                         <Text
                           style={styles.summaryLabel}
                         >
-                          CGST{' '}
-                          {cgstPercentage >
-                          0
-                            ? `(${cgstPercentage}%)`
-                            : ''}
+                          Food CGST{' '}
+                          {cgstPercentage > 0 ? `(${cgstPercentage}%)` : ''}
+                          {pricingSummary.isEcoSection95 && !cleanGstNumber ? ' · u/s 9(5)' : ''}
                         </Text>
 
                         <Text
@@ -3207,11 +3214,9 @@ export default function CartModal({
                         <Text
                           style={styles.summaryLabel}
                         >
-                          SGST{' '}
-                          {sgstPercentage >
-                          0
-                            ? `(${sgstPercentage}%)`
-                            : ''}
+                          Food SGST{' '}
+                          {sgstPercentage > 0 ? `(${sgstPercentage}%)` : ''}
+                          {pricingSummary.isEcoSection95 && !cleanGstNumber ? ' · u/s 9(5)' : ''}
                         </Text>
 
                         <Text
@@ -3227,22 +3232,19 @@ export default function CartModal({
                         <Text
                           style={styles.summaryLabel}
                         >
-                          Total Tax (GST)
+                          Total Food GST
                         </Text>
 
                         <Text
                           style={styles.summaryValue}
                         >
-                          ₹
-                          {money(
-                            taxAmount
-                          )}
+                          ₹{money(taxAmount)}
                         </Text>
                       </View>
                     </>
                   ) : null}
 
-                  {hasGst && cleanGstNumber ? (
+                  {cleanGstNumber ? (
                     <View
                       style={
                         styles.summaryRow
@@ -3253,7 +3255,7 @@ export default function CartModal({
                           styles.gstNumberLabel
                         }
                       >
-                        GSTIN: {cleanGstNumber}
+                        Restaurant GSTIN: {cleanGstNumber}
                       </Text>
                     </View>
                   ) : null}
@@ -3268,10 +3270,10 @@ export default function CartModal({
                           {deliveryFee === 0 ? 'FREE' : `₹${money(deliveryFee)}`}
                         </Text>
                       </View>
-                      {hasGst && deliveryGstAmount > 0 ? (
+                      {deliveryGstAmount > 0 ? (
                         <View style={styles.summaryRow}>
                           <Text style={styles.summaryLabel}>
-                            Delivery GST (5%)
+                            Delivery GST ({pricingSummary.deliveryGstPercentage}% · {pricingSummary.isInterState ? 'IGST' : 'CGST+SGST'})
                           </Text>
                           <Text style={styles.summaryValue}>
                             ₹{money(deliveryGstAmount)}
@@ -3288,6 +3290,21 @@ export default function CartModal({
                           </Text>
                         </View>
                       ) : null}
+                      {platformFeeGstAmount > 0 ? (
+                        <View style={styles.summaryRow}>
+                          <Text style={styles.summaryLabel}>
+                            Platform Fee GST ({pricingSummary.platformFeeGstPercentage}% · {pricingSummary.isInterState ? 'IGST' : 'CGST+SGST'})
+                          </Text>
+                          <Text style={styles.summaryValue}>
+                            ₹{money(platformFeeGstAmount)}
+                          </Text>
+                        </View>
+                      ) : null}
+                      <View style={styles.summaryRow}>
+                        <Text style={styles.gstNumberLabel}>
+                          Platform Services Billed By: {catalog?.platformLegalName || ENV.PLATFORM_LEGAL_NAME}
+                        </Text>
+                      </View>
                     </>
                   ) : (
                     <View
