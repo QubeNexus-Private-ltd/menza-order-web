@@ -1,74 +1,79 @@
-import React from 'react';
-import { QrCode, Utensils, AlertCircle, Camera } from 'lucide-react';
+﻿import React from 'react';
+import { AlertCircle, ArrowDown, ArrowRight, Camera, MapPin, QrCode, Sparkles, UtensilsCrossed } from 'lucide-react';
+import './landing.css';
 
 export interface LandingPageProps {
   onOpenScanner: () => void;
   isInvalidRestaurant?: boolean;
 }
 
-export default function LandingPage({
-  onOpenScanner,
-  isInvalidRestaurant = false,
-}: LandingPageProps) {
+export default function LandingPage({ onOpenScanner, isInvalidRestaurant = false }: LandingPageProps) {
   return (
-    <div className="min-h-screen bg-[#FBF9F9] text-[#1B1C1C] flex flex-col justify-between font-['Hanken_Grotesk',sans-serif]">
-      {/* 1. Minimal Top Brand Bar */}
-      <header className="w-full max-w-4xl mx-auto px-4 py-6 flex items-center">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#D33401] to-[#FF6B35] flex items-center justify-center shadow-md shadow-[#D33401]/20">
-            <Utensils className="w-4 h-4 text-white" />
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="text-xl font-extrabold tracking-tight text-[#1B1C1C]">
-              Menza<span className="text-[#D33401]">Order</span>
-            </span>
-          </div>
+    <div className="discovery-page">
+      <header className="discovery-header">
+        <div className="discovery-container discovery-header-inner">
+          <a className="discovery-brand" href="/" aria-label="MenzaOrder home">
+            <span className="discovery-brand-icon"><UtensilsCrossed size={20} aria-hidden="true" /></span>
+            <span>Menza<span>Order</span></span>
+          </a>
+          <button className="discovery-header-action" type="button" onClick={onOpenScanner}>
+            <QrCode size={17} aria-hidden="true" /> <span>Scan a QR code</span>
+          </button>
         </div>
       </header>
 
-      {/* 2. Main Minimal Action Card */}
-      <main className="flex-1 flex items-center justify-center px-4 py-8">
-        <div className="w-full max-w-sm bg-white rounded-3xl border border-[#E0DDD8] p-8 shadow-sm text-center">
-          {/* Circular QR Icon */}
-          <div className="w-20 h-20 rounded-full bg-[#FFF1EC] text-[#D33401] flex items-center justify-center mx-auto mb-6 shadow-inner">
-            <QrCode className="w-10 h-10 text-[#D33401]" />
+      <main className="discovery-container discovery-main">
+        {isInvalidRestaurant && (
+          <div className="discovery-alert" role="alert">
+            <AlertCircle size={19} aria-hidden="true" />
+            <p><strong>Invalid or expired menu link.</strong> Scan the QR code at your table or counter to open the menu.</p>
           </div>
+        )}
 
-          {/* Invalid Restaurant Notice if landed on invalid ?r=... */}
-          {isInvalidRestaurant && (
-            <div className="mb-5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-left flex items-start gap-2.5">
-              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-              <div className="text-xs text-red-800 leading-relaxed">
-                <span className="font-bold">Invalid or expired menu link.</span> Please scan the QR code on your dining table to load the menu.
-              </div>
-            </div>
-          )}
-
-          {/* Headline & Subtext */}
-          <h1 className="text-2xl font-extrabold text-[#1B1C1C] tracking-tight">
-            Scan Table QR to Order
-          </h1>
-          <p className="text-sm text-[#747878] mt-2.5 leading-relaxed font-normal">
-            Please scan the QR code placed on your table or counter to view the live menu and place your order.
-          </p>
-
-          {/* Primary Action Button - Opens Camera */}
-          <div className="mt-8">
-            <button
-              onClick={onOpenScanner}
-              className="w-full py-3.5 px-6 rounded-xl bg-[#D33401] hover:bg-[#b82d01] active:scale-[0.98] text-white font-extrabold text-sm shadow-md shadow-[#D33401]/25 flex items-center justify-center gap-2.5 transition-all cursor-pointer"
-            >
-              <Camera className="w-4 h-4" />
-              <span>Scan QR Code</span>
+        <section className="discovery-hero" aria-labelledby="discovery-title">
+          <div className="discovery-hero-copy">
+            <span className="discovery-eyebrow"><Sparkles size={15} aria-hidden="true" /> A LITTLE MORE DELICIOUS</span>
+            <h1 id="discovery-title">Good food.<br /><em>Great moments.</em></h1>
+            <p>Your table is ready. Scan the restaurant’s QR code to explore the menu and order at your own pace.</p>
+            <button className="discovery-primary" type="button" onClick={onOpenScanner}>
+              <Camera size={19} aria-hidden="true" /> Scan to order <ArrowRight size={18} aria-hidden="true" />
             </button>
+            <span className="discovery-hero-note">At a restaurant? Look for a QR code at your table or counter.</span>
           </div>
-        </div>
-      </main>
+          <div className="discovery-art" aria-hidden="true">
+            <div className="discovery-art-ring discovery-art-ring-one" />
+            <div className="discovery-art-ring discovery-art-ring-two" />
+            <div className="discovery-art-card">
+              <div className="discovery-art-card-top"><span /><span /><span /></div>
+              <div className="discovery-art-qr"><QrCode size={74} strokeWidth={1.25} /></div>
+              <div className="discovery-art-line" /><div className="discovery-art-line short" />
+            </div>
+            <div className="discovery-art-caption"><span>01 / SCAN</span><strong>Your menu awaits.</strong></div>
+          </div>
+        </section>
 
-      {/* 3. Tiny Clean Footer */}
-      <footer className="w-full max-w-4xl mx-auto px-4 py-6 text-center text-xs text-[#747878] border-t border-[#E0DDD8]/50">
-        <p>© 2026 MenzaOrder · Contactless Restaurant Ordering & POS</p>
-      </footer>
+        <section className="discovery-nearby" aria-labelledby="nearby-title">
+          <div className="discovery-section-heading">
+            <div>
+              <span className="discovery-kicker">FIND YOUR NEXT FAVOURITE</span>
+              <h2 id="nearby-title">Nearby restaurants<span>.</span></h2>
+              <p>Discover places to enjoy your next meal.</p>
+            </div>
+            <MapPin className="discovery-heading-icon" size={25} aria-hidden="true" />
+          </div>
+          <div className="discovery-empty">
+            <div className="discovery-empty-icon"><MapPin size={24} aria-hidden="true" /></div>
+            <div>
+              <h3>Restaurant discovery is coming soon</h3>
+              <p>In the meantime, scan a restaurant’s QR code to see its menu and place an order.</p>
+              <button type="button" onClick={onOpenScanner}>Scan a QR code <ArrowRight size={16} aria-hidden="true" /></button>
+            </div>
+          </div>
+        </section>
+
+        <div className="discovery-bottom-note"><ArrowDown size={15} aria-hidden="true" /> Made for moments around the table</div>
+      </main>
+      <footer className="discovery-footer"><div className="discovery-container"><span>© {new Date().getFullYear()} MenzaOrder</span><span>Good food brings us together.</span></div></footer>
     </div>
   );
 }
