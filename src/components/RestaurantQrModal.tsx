@@ -76,7 +76,7 @@ export function downloadQrCodeImage({
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, width, height);
 
-    ctx.fillStyle = '#D33401';
+    ctx.fillStyle = '#E85D04';
     ctx.fillRect(0, 0, width, 8 * scale);
 
     ctx.fillStyle = '#1B1C1C';
@@ -85,11 +85,11 @@ export function downloadQrCodeImage({
     ctx.fillText(title, width / 2, 42 * scale);
 
     if (tableNumber) {
-      ctx.fillStyle = '#FFF1EC';
+      ctx.fillStyle = '#FFF4EC';
       const badgeW = 130 * scale;
       const badgeH = 22 * scale;
       ctx.fillRect((width - badgeW) / 2, 54 * scale, badgeW, badgeH);
-      ctx.fillStyle = '#D33401';
+      ctx.fillStyle = '#E85D04';
       ctx.font = `bold ${11 * scale}px 'Plus Jakarta Sans', sans-serif`;
       ctx.fillText(`TABLE #${tableNumber}`, width / 2, 69 * scale);
     } else {
@@ -138,7 +138,7 @@ export function downloadQrCodeImage({
     ctx.lineTo(width - 30 * scale, 395 * scale);
     ctx.stroke();
 
-    ctx.fillStyle = '#D33401';
+    ctx.fillStyle = '#E85D04';
     ctx.font = `bold ${12 * scale}px 'Plus Jakarta Sans', sans-serif`;
     ctx.fillText('⚡ MenzaOrder Digital Dining', width / 2, 430 * scale);
 
@@ -328,7 +328,7 @@ export default function RestaurantQrModal({
           <View style={styles.header}>
             <View style={styles.headerTitleRow}>
               <View style={styles.headerIconBox}>
-                <QrCode size={18} color="#D33401" />
+                <QrCode size={18} color="#E85D04" />
               </View>
 
               <View>
@@ -435,7 +435,7 @@ export default function RestaurantQrModal({
                   <View style={styles.qrPlaceholder}>
                     <QrCode
                       size={54}
-                      color="#D33401"
+                      color="#E85D04"
                       strokeWidth={1.8}
                     />
 
@@ -497,7 +497,7 @@ export default function RestaurantQrModal({
                   disabled={sharing}
                 >
                   {sharing ? (
-                    <Share2 size={15} color="#D33401" />
+                    <Share2 size={15} color="#E85D04" />
                   ) : (
                     <Share2 size={15} color="#1B1C1C" />
                   )}
@@ -585,7 +585,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 10,
-    backgroundColor: '#FFF1EC',
+    backgroundColor: '#FFF4EC',
     borderWidth: 1,
     borderColor: '#F3C8BA',
     alignItems: 'center',
@@ -649,8 +649,8 @@ const styles = StyleSheet.create({
   },
 
   pillActive: {
-    backgroundColor: '#D33401',
-    borderColor: '#D33401',
+    backgroundColor: '#E85D04',
+    borderColor: '#E85D04',
   },
 
   pillText: {
@@ -776,10 +776,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
     paddingVertical: 14,
     borderRadius: 16,
-    shadowColor: '#D33401',
+    shadowColor: '#E85D04',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 8,

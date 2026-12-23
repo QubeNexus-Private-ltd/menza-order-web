@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -25,18 +25,30 @@ import {
   ImageOff,
   CheckCircle2,
   KeyRound,
-  Smartphone,
   RefreshCw,
   Send,
   Check,
   Utensils,
   Clock,
+  Sparkles,
+  MapPin,
+  LocateFixed,
+  Bike,
+  Home,
+  Briefcase,
 } from 'lucide-react';
 import * as api from '../services/api';
 import { joinOrderGroup } from '../services/signalr';
 import { Catalog, Table, StoreOperatingStatus, OrderItem } from '../types';
 import { ENV } from '../config/env';
 import { logger } from '../services/logger';
+import { openRazorpayCheckout } from '../services/razorpayPayment';
+import { reverseGeocodeLocation } from '../services/googleMaps';
+import DeliveryLocationMap from './DeliveryLocationMap';
+import {
+  calculateCartPricingSummary,
+  resolveIndianStateCode,
+} from '@shared/cartUtils';
 
 interface ItemImageWithFallbackProps {
   uri?: string;
@@ -259,6 +271,7 @@ export interface CartModalProps {
   orderTypes?: any[];
   loading?: boolean;
   storeOperatingStatus?: StoreOperatingStatus | any;
+  onOrderConfirmed?: (orderId?: any) => void;
 }
 
 export default function CartModal({
@@ -276,6 +289,7 @@ export default function CartModal({
   orderTypes = [],
   loading,
   storeOperatingStatus,
+  onOrderConfirmed,
 }: CartModalProps) {
   // Comprehensive table & dynamic QR detection
   const isDynamicQrFromUrl = typeof window !== 'undefined' && (
@@ -310,15 +324,38 @@ export default function CartModal({
 
   const isPostpaidTable = Boolean(activeTable && String(activeTable.dineInPaymentMode || '').toUpperCase() === 'POSTPAID');
   const isPrepaidTable = !isPostpaidTable && Boolean(isTableOrder || isDynamicQr);
-  // Store profile ordering is locked to Pay at Counter with Cashier confirmation required
-  const isPayAtCounterOnly = true;
-  const isOnlinePaymentVisible = false;
+
+  const [gatewayConfig, setGatewayConfig] = useState<{ paymentGateway?: string; isRazorpay?: boolean; isCashfree?: boolean } | null>(null);
+
+  useEffect(() => {
+    if (visible) {
+      api.getPaymentGatewayConfig().then((cfg) => {
+        if (cfg) setGatewayConfig(cfg);
+      }).catch(() => {});
+    }
+  }, [visible]);
+
+  const isRazorpayActive = Boolean(
+    catalog?.isRazorpayEnabled ||
+    catalog?.razorpay ||
+    storeOperatingStatus?.isRazorpayEnabled ||
+    storeOperatingStatus?.razorpay ||
+    gatewayConfig?.isRazorpay
+  );
+  const activeOnlineGateway: 'razorpay' | 'cashfree' = isRazorpayActive ? 'razorpay' : 'cashfree';
+
+  const isPayAtCounterOnly = false;
 
   const [guestName, setGuestName] = useState<string>('');
   const [mobileNumber, setMobileNumber] = useState<string>('');
   const [mobileError, setMobileError] = useState<string>('');
   const [remarks, setRemarks] = useState<string>('');
-  const [orderTypeId, setOrderTypeId] = useState<number>(() => (isTableOrder || isDynamicQr || activeTable) ? 1 : 2);
+  const [orderTypeId, setOrderTypeId] = useState<number>(() => {
+    if (isTableOrder || isDynamicQr || activeTable) return 1;
+    if (catalog?.isSelfPickupEnabled !== false) return 2;
+    if (catalog?.isDeliveryEnabled) return 3;
+    return 1;
+  });
   const [paymentMethod, setPaymentMethod] = useState<string>('payatcounter');
 
   const handleMobileNumberChange = (val: string) => {
@@ -335,7 +372,6 @@ export default function CartModal({
   };
 
   useEffect(() => {
-    setPaymentMethod('payatcounter');
     if (isTableOrder || isDynamicQr || activeTable) {
       setOrderTypeId(1);
     }
@@ -358,12 +394,19 @@ export default function CartModal({
     }
   }, [isTableOrder, isDynamicQr, activeTable, visible]);
 
-  // Guard: Delivery option is disabled; reset to Dine-In (1) or Self Pickup (2)
+  const allowDeliveryOption = Boolean(
+    !isTableOrder &&
+    !isDynamicQr &&
+    !activeTable
+  );
+  const isDeliveryOrder = Boolean(allowDeliveryOption && Number(orderTypeId) === 3);
+
+  // Reset Delivery selection only if delivery is not permitted for the current session
   useEffect(() => {
-    if (orderTypeId === 3) {
+    if (orderTypeId === 3 && !allowDeliveryOption) {
       setOrderTypeId((isTableOrder || isDynamicQr || activeTable) ? 1 : 2);
     }
-  }, [orderTypeId, isTableOrder, isDynamicQr, activeTable]);
+  }, [orderTypeId, allowDeliveryOption, isTableOrder, isDynamicQr, activeTable]);
 
   /* Customer OTP Verification State */
   const [isVerified, setIsVerified] = useState<boolean>(false);
@@ -614,12 +657,40 @@ export default function CartModal({
       ];
     }
 
-    // Explicitly filter out Delivery option (User requirement: Disable delivery option)
+    // Filter order types strictly by restaurant configuration flags
     rawList = rawList.filter((t: any) => {
       const typeName = String(t.typeName || t.name || t.code || '').toLowerCase();
       const desc = String(t.description || '').toLowerCase();
-      return Number(t.id) !== 3 && !typeName.includes('delivery') && !desc.includes('delivery');
+      const tId = Number(t.id);
+      const isDelivType = tId === 3 || typeName.includes('delivery') || desc.includes('delivery');
+      const isPickupType = tId === 2 || typeName.includes('pickup') || typeName.includes('takeaway');
+      const isDineInType = tId === 1 || typeName.includes('dine');
+
+      if (isDelivType && !allowDeliveryOption) {
+        return false;
+      }
+      if (isPickupType && catalog?.isSelfPickupEnabled === false && !isTableOrder && !isDynamicQr && !activeTable) {
+        return false;
+      }
+      if (isDineInType && catalog?.isDineInEnabled === false && !isTableOrder && !isDynamicQr && !activeTable) {
+        return false;
+      }
+      return true;
     });
+
+    if (allowDeliveryOption) {
+      const hasDeliveryType = rawList.some(
+        (t: any) =>
+          Number(t.id) === 3 ||
+          String(t.typeName || t.name || t.code || '').toLowerCase().includes('delivery')
+      );
+      if (!hasDeliveryType) {
+        rawList = [
+          ...rawList,
+          { id: 3, typeName: 'Delivery', description: 'Home delivery from restaurant' },
+        ];
+      }
+    }
 
     if (isTableOrder || isDynamicQr || activeTable) {
       const hasDineIn = rawList.some((t: any) => t.id === 1 || String(t.typeName || t.name).toLowerCase().includes('dine'));
@@ -634,7 +705,26 @@ export default function CartModal({
       return [dineInItem, ...otherItems];
     }
     return rawList;
-  }, [liveOrderTypes, orderTypes, cart?.availableOrderTypes, isTableOrder, isDynamicQr, activeTable]);
+  }, [liveOrderTypes, orderTypes, cart?.availableOrderTypes, isTableOrder, isDynamicQr, activeTable, allowDeliveryOption, catalog?.isSelfPickupEnabled, catalog?.isDineInEnabled]);
+
+  // Ensure selected orderTypeId always belongs to the restaurant's active configured types
+  useEffect(() => {
+    if (isTableOrder || isDynamicQr || activeTable) {
+      if (orderTypeId !== 1) setOrderTypeId(1);
+      return;
+    }
+    if (!Array.isArray(effectiveOrderTypes) || effectiveOrderTypes.length === 0) return;
+    const isValidCurrent = effectiveOrderTypes.some((t: any) => Number(t.id) === Number(orderTypeId));
+    if (!isValidCurrent) {
+      const preferred =
+        effectiveOrderTypes.find((t: any) => Number(t.id) === 2) ||
+        effectiveOrderTypes.find((t: any) => Number(t.id) === 3) ||
+        effectiveOrderTypes[0];
+      if (preferred?.id) {
+        setOrderTypeId(Number(preferred.id));
+      }
+    }
+  }, [effectiveOrderTypes, orderTypeId, isTableOrder, isDynamicQr, activeTable]);
 
   const activeCartItems =
     cart && Array.isArray(cart.items)
@@ -670,41 +760,277 @@ export default function CartModal({
   );
   const taxableAmount = Math.max(0, subTotal - discountAmount);
 
-  // GST calculation rule: If gstNumber is not present, no GST is calculated (0 tax).
-  // If gstNumber is present, calculate GST as per restaurant configuration.
+  /* Home Delivery Location, Saved Addresses & Serviceability State */
+  const [savedAddresses, setSavedAddresses] = useState<any[]>([]);
+  const [selectedAddressId, setSelectedAddressId] = useState<number | 'gps' | null>(null);
+  const [deliveryLabel, setDeliveryLabel] = useState<'Home' | 'Work' | 'Other'>('Home');
+  const [deliveryAddressText, setDeliveryAddressText] = useState<string>('');
+  const [deliveryHouseFlat, setDeliveryHouseFlat] = useState<string>('');
+  const [deliveryLandmark, setDeliveryLandmark] = useState<string>('');
+  const [deliveryCity, setDeliveryCity] = useState<string>('');
+  const [deliveryState, setDeliveryState] = useState<string>(() => catalog?.stateName || '');
+  const [deliveryPincode, setDeliveryPincode] = useState<string>('');
+  const [deliveryLat, setDeliveryLat] = useState<number | null>(() => api.getLastCustomerLocation()?.lat ?? null);
+  const [deliveryLng, setDeliveryLng] = useState<number | null>(() => api.getLastCustomerLocation()?.lng ?? null);
+  const [gpsDetecting, setGpsDetecting] = useState<boolean>(false);
+  const [gpsError, setGpsError] = useState<string>('');
+  const [showDeliveryMap, setShowDeliveryMap] = useState<boolean>(true);
+  const [serviceability, setServiceability] = useState<any>(null);
+  const [checkingServiceability, setCheckingServiceability] = useState<boolean>(false);
+  const [savingAddress, setSavingAddress] = useState<boolean>(false);
+
   const rawGst = cart?.gstNumber || catalog?.gstNumber || null;
   const cleanGstNumber = typeof rawGst === 'string' && rawGst.trim().length > 0 ? rawGst.trim() : null;
-  const hasGst = Boolean(cleanGstNumber);
 
-  const cgstPercentage = hasGst
-    ? Number(cart?.cgstPercentage ?? catalog?.cgstPercentage ?? 2.5)
-    : 0;
-  const sgstPercentage = hasGst
-    ? Number(cart?.sgstPercentage ?? catalog?.sgstPercentage ?? 2.5)
-    : 0;
-
-  // CGST and SGST calculation: use cart if > 0 and hasGst, otherwise compute from taxableAmount
-  const cgst = hasGst
-    ? (Number(cart?.cgstAmount ?? 0) > 0
-        ? Number(cart.cgstAmount)
-        : Math.round(taxableAmount * (cgstPercentage / 100) * 100) / 100)
-    : 0;
-
-  const sgst = hasGst
-    ? (Number(cart?.sgstAmount ?? 0) > 0
-        ? Number(cart.sgstAmount)
-        : Math.round(taxableAmount * (sgstPercentage / 100) * 100) / 100)
-    : 0;
-
-  const taxAmount = hasGst ? Math.round((cgst + sgst) * 100) / 100 : 0;
-  const platformFee = Number(
-    cart?.platformFee ?? 0
+  const isThisTableCtx = Boolean(isTableOrder || isDynamicQr || activeTable);
+  const pricingSummary = calculateCartPricingSummary(
+    activeCartItems,
+    catalog ? { ...catalog, gstNumber: cleanGstNumber ?? catalog.gstNumber } : catalog,
+    orderTypeId,
+    isThisTableCtx,
+    discountAmount,
+    serviceability?.deliveryFee ?? null,
+    {
+      serviceability,
+      useApiDeliveryFeeOnly: true,
+      customerState: deliveryState,
+      envConfig: ENV,
+    }
   );
+  const hasFoodGst = pricingSummary.taxAmount > 0;
+  const hasGst = Boolean(cleanGstNumber) || hasFoodGst;
+  const cgstPercentage = pricingSummary.cgstPercentage;
+  const sgstPercentage = pricingSummary.sgstPercentage;
+  const cgst = pricingSummary.cgstAmount;
+  const sgst = pricingSummary.sgstAmount;
+  const taxAmount = pricingSummary.taxAmount;
 
-  // Grand Total: strictly sum GST amount in the total if GST is present
-  const grandTotal = Math.round(
-    (taxableAmount + taxAmount + platformFee) * 100
-  ) / 100;
+  useEffect(() => {
+    if (!visible || !isDeliveryOrder) return;
+    let active = true;
+    const cleanMob = api.sanitizeIndianMobile(mobileNumber || '');
+    api.getCustomerDeliveryAddresses(cleanMob).then((list) => {
+      if (!active || !Array.isArray(list)) return;
+      setSavedAddresses(list);
+      if (list.length > 0 && !selectedAddressId && !deliveryAddressText) {
+        const def = list.find((a) => a.isDefault) || list[0];
+        if (def) {
+          setSelectedAddressId(def.id || null);
+          setDeliveryLabel((def.label as any) || 'Home');
+          setDeliveryAddressText(def.fullAddress || '');
+          setDeliveryHouseFlat(def.houseFlatFloor || '');
+          setDeliveryLandmark(def.landmark || '');
+          setDeliveryCity(def.city || '');
+          setDeliveryPincode(def.pincode || '');
+          if (typeof def.latitude === 'number' && typeof def.longitude === 'number') {
+            setDeliveryLat(def.latitude);
+            setDeliveryLng(def.longitude);
+          }
+        }
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [visible, isDeliveryOrder]);
+
+  useEffect(() => {
+    if (!visible || !isDeliveryOrder) {
+      setServiceability(null);
+      return;
+    }
+    if (deliveryLat === null || deliveryLng === null || isNaN(deliveryLat) || isNaN(deliveryLng)) {
+      return;
+    }
+    let active = true;
+    setCheckingServiceability(true);
+    api.checkDeliveryServiceability({
+      encryptedRestaurantId: catalog?.encryptedRestaurantId || activeCartItems[0]?.encryptedRestaurantId || '',
+      restaurantId: catalog?.restaurantId || activeCartItems[0]?.restaurantId || null,
+      customerLat: deliveryLat,
+      customerLng: deliveryLng,
+      orderSubTotal: taxableAmount,
+      customerState: deliveryState || null,
+      customerStateCode: resolveIndianStateCode(deliveryState) || null,
+    }).then((res) => {
+      if (active && res) setServiceability(res);
+    }).catch(() => {
+      if (active) setServiceability(null);
+    }).finally(() => {
+      if (active) setCheckingServiceability(false);
+    });
+    return () => { active = false; };
+  }, [visible, isDeliveryOrder, deliveryLat, deliveryLng, taxableAmount, deliveryState, catalog?.encryptedRestaurantId, catalog?.restaurantId]);
+
+  const handleSelectSavedAddress = (addr: any) => {
+    setSelectedAddressId(addr.id || null);
+    setDeliveryLabel((addr.label as any) || 'Home');
+    setDeliveryAddressText(addr.fullAddress || '');
+    setDeliveryHouseFlat(addr.houseFlatFloor || '');
+    setDeliveryLandmark(addr.landmark || '');
+    setDeliveryCity(addr.city || '');
+    if (addr.state) setDeliveryState(addr.state);
+    setDeliveryPincode(addr.pincode || '');
+    if (typeof addr.latitude === 'number' && typeof addr.longitude === 'number') {
+      setDeliveryLat(addr.latitude);
+      setDeliveryLng(addr.longitude);
+      setShowDeliveryMap(true);
+    }
+    setGpsError('');
+    setErrorMsg('');
+  };
+
+  const reverseLookupAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      reverseLookupAbortRef.current?.abort();
+    };
+  }, []);
+
+  const applyReverseGeocodedAddressWeb = async (lat: number, lng: number) => {
+    reverseLookupAbortRef.current?.abort();
+    const controller = new AbortController();
+    reverseLookupAbortRef.current = controller;
+
+    try {
+      const parsed = await reverseGeocodeLocation(lat, lng, controller.signal);
+      if (controller.signal.aborted) return;
+      if (parsed) {
+        const city = parsed.city || '';
+        const state = parsed.state || '';
+        const postcode = parsed.pincode || '';
+        const formatted = parsed.displayName || parsed.address || '';
+        if (city) setDeliveryCity(city);
+        if (state) setDeliveryState(state);
+        if (postcode) setDeliveryPincode(postcode);
+        if (formatted) {
+          setDeliveryAddressText((prev) =>
+            !prev.trim() || prev.startsWith('Pinned Location') ? formatted : prev
+          );
+          api.saveLastCustomerLocation({ lat, lng, label: city || 'Pinned GPS Location', city });
+          return;
+        }
+      }
+    } catch {}
+    if (controller.signal.aborted) return;
+    setDeliveryAddressText((prev) =>
+      !prev.trim() || prev.startsWith('Pinned Location')
+        ? `Pinned Location (${lat.toFixed(4)}, ${lng.toFixed(4)})`
+        : prev
+    );
+  };
+
+  const handleMapLocationChange = (lat: number, lng: number) => {
+    setSelectedAddressId('gps');
+    setDeliveryLat(lat);
+    setDeliveryLng(lng);
+    setGpsError('');
+    setErrorMsg('');
+    api.saveLastCustomerLocation({ lat, lng, label: 'Pinned Map Location' });
+    applyReverseGeocodedAddressWeb(lat, lng);
+  };
+
+  const handleDetectGpsLocation = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsError('Browser GPS is unavailable. Please select a saved address or allow location permissions.');
+      return;
+    }
+    setGpsDetecting(true);
+    setGpsError('');
+    setShowDeliveryMap(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        setSelectedAddressId('gps');
+        setDeliveryLat(lat);
+        setDeliveryLng(lng);
+        api.saveLastCustomerLocation({ lat, lng, label: 'Pinned GPS Location' });
+        applyReverseGeocodedAddressWeb(lat, lng);
+        setGpsDetecting(false);
+      },
+      (err) => {
+        setGpsDetecting(false);
+        setGpsError(
+          err?.code === 1
+            ? 'Location permission denied. Enable browser location to verify delivery radius.'
+            : 'Unable to detect GPS coordinates right now. Please try again.'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+    );
+  };
+
+  const handleSaveCurrentAddress = async () => {
+    if (deliveryLat === null || deliveryLng === null) {
+      setGpsError('Please detect GPS coordinates before saving this address.');
+      return;
+    }
+    if (!deliveryAddressText.trim() && !deliveryHouseFlat.trim()) {
+      setGpsError('Please enter your street address or house/flat number.');
+      return;
+    }
+    setSavingAddress(true);
+    setGpsError('');
+    try {
+      const saved = await api.saveCustomerDeliveryAddress({
+        label: deliveryLabel,
+        recipientName: guestName.trim() || undefined,
+        mobileNumber: api.sanitizeIndianMobile(mobileNumber || '') || undefined,
+        fullAddress: deliveryAddressText.trim() || deliveryHouseFlat.trim(),
+        houseFlatFloor: deliveryHouseFlat.trim() || undefined,
+        landmark: deliveryLandmark.trim() || undefined,
+        city: deliveryCity.trim() || catalog?.city || undefined,
+        pincode: deliveryPincode.trim() || undefined,
+        latitude: deliveryLat,
+        longitude: deliveryLng,
+        isDefault: savedAddresses.length === 0,
+      });
+      if (saved) {
+        setSavedAddresses((prev) => [saved, ...prev.filter((a) => Number(a.id) !== Number(saved.id))]);
+        setSelectedAddressId(saved.id || 'gps');
+      }
+    } catch (e: any) {
+      setGpsError(e?.response?.data?.message || e?.message || 'Could not save address.');
+    } finally {
+      setSavingAddress(false);
+    }
+  };
+
+  const handleDeleteSavedAddress = async (addrId: number) => {
+    try {
+      await api.deleteCustomerDeliveryAddress(addrId, mobileNumber);
+      setSavedAddresses((prev) => prev.filter((a) => Number(a.id) !== Number(addrId)));
+      if (selectedAddressId === addrId) {
+        setSelectedAddressId(null);
+      }
+    } catch {}
+  };
+
+  const freeDeliveryThreshold = pricingSummary.freeDeliveryAbove;
+  const minDeliveryOrderAmount = pricingSummary.minDeliveryOrderAmount;
+  const deliveryFee = pricingSummary.deliveryFee;
+  const deliveryGstAmount = pricingSummary.deliveryGstAmount;
+  const platformFee = pricingSummary.platformFee;
+  const platformFeeGstAmount = pricingSummary.platformFeeGstAmount;
+  const totalTaxAmount = pricingSummary.totalTaxAmount;
+
+  // Business policy: Home Delivery & Self-Pickup are prepaid online; Dine-In / Counter settle at counter.
+  const isSelfPickupOrder = !isThisTableCtx && Number(orderTypeId) === 2;
+  const deliveryRequiresOnline = Boolean(isDeliveryOrder || isSelfPickupOrder);
+  const deliveryAllowsCod = false;
+
+  useEffect(() => {
+    if (deliveryRequiresOnline) {
+      if (paymentMethod !== activeOnlineGateway) {
+        setPaymentMethod(activeOnlineGateway);
+      }
+    } else if (paymentMethod !== 'payatcounter') {
+      setPaymentMethod('payatcounter');
+    }
+  }, [deliveryRequiresOnline, paymentMethod, activeOnlineGateway]);
+
+  // Grand Total derived cleanly from shared GST calculation helper
+  const grandTotal = pricingSummary.grandTotal;
 
   const hasUnavailableItems =
     Boolean(cart?.hasUnavailableItems) ||
@@ -917,6 +1243,38 @@ export default function CartModal({
       return;
     }
 
+    if (isDeliveryOrder) {
+      if (deliveryLat === null || deliveryLng === null || isNaN(deliveryLat) || isNaN(deliveryLng)) {
+        setErrorMsg('Please detect your GPS location or choose a saved address to verify delivery availability.');
+        return;
+      }
+      if (!deliveryAddressText.trim() && !deliveryHouseFlat.trim()) {
+        setErrorMsg('Please enter your delivery house/flat or street address.');
+        return;
+      }
+      if (checkingServiceability) {
+        setErrorMsg('Verifying delivery range and charges. Please wait a moment.');
+        return;
+      }
+      if (!serviceability) {
+        setErrorMsg('Unable to verify delivery serviceability for this location. Please retry GPS detection.');
+        return;
+      }
+      if (serviceability.isServiceable === false) {
+        setErrorMsg(serviceability.reason || 'Delivery is currently not available for your selected location or order value.');
+        return;
+      }
+      if (minDeliveryOrderAmount > 0 && taxableAmount < minDeliveryOrderAmount) {
+        setErrorMsg(`Minimum order amount for home delivery is ₹${money(minDeliveryOrderAmount)}.`);
+        return;
+      }
+      if (paymentMethod !== 'razorpay' && paymentMethod !== 'cashfree') {
+        setErrorMsg('Prepaid online payment is required for home delivery orders.');
+        setPaymentMethod(activeOnlineGateway);
+        return;
+      }
+    }
+
     setErrorMsg('');
 
     logger.checkout('CHECKOUT_STARTED', `Customer initiated checkout: ₹${grandTotal} (${activeCartItems.length} items)`, {
@@ -980,14 +1338,39 @@ export default function CartModal({
       otpCode: isVerified ? null : (otpCode.trim() || null),
       customerUserId: verifiedCustomer?.userId || null,
       remarks: remarks.trim(),
-      isHomeDelivery: false,
+      isHomeDelivery: isDeliveryOrder,
       orderTypeId: isThisTableOrder ? 1 : orderTypeId,
       tableId: isThisTableOrder ? effectiveTableId : null,
       tableNumber: isThisTableOrder ? effectiveTableName : null,
       encryptedTableId: isThisTableOrder ? (activeTable?.encryptedTableId || effectiveTableToken || null) : null,
       tableSessionToken: isThisTableOrder ? effectiveTableToken : null,
+      deliveryAddressId: isDeliveryOrder && typeof selectedAddressId === 'number' ? selectedAddressId : null,
+      deliveryAddressLabel: isDeliveryOrder ? deliveryLabel : null,
+      deliveryAddress: isDeliveryOrder ? (deliveryAddressText.trim() || deliveryHouseFlat.trim()) : null,
+      deliveryHouseFlatFloor: isDeliveryOrder ? (deliveryHouseFlat.trim() || null) : null,
+      deliveryLandmark: isDeliveryOrder ? (deliveryLandmark.trim() || null) : null,
+      deliveryState: isDeliveryOrder ? (deliveryState.trim() || null) : null,
+      deliveryStateCode: isDeliveryOrder ? pricingSummary.placeOfSupplyStateCode : null,
+      deliveryLatitude: isDeliveryOrder ? deliveryLat : null,
+      deliveryLongitude: isDeliveryOrder ? deliveryLng : null,
+      deliveryFee: isDeliveryOrder ? deliveryFee : 0,
+      deliveryGstAmount: isDeliveryOrder ? deliveryGstAmount : 0,
+      deliveryCgstAmount: isDeliveryOrder ? pricingSummary.deliveryCgstAmount : 0,
+      deliverySgstAmount: isDeliveryOrder ? pricingSummary.deliverySgstAmount : 0,
+      deliveryIgstAmount: isDeliveryOrder ? pricingSummary.deliveryIgstAmount : 0,
+      deliveryGstPercentage: isDeliveryOrder ? pricingSummary.deliveryGstPercentage : 0,
+      platformFee,
+      platformFeeGstAmount: isDeliveryOrder ? platformFeeGstAmount : 0,
+      platformFeeCgstAmount: isDeliveryOrder ? pricingSummary.platformFeeCgstAmount : 0,
+      platformFeeSgstAmount: isDeliveryOrder ? pricingSummary.platformFeeSgstAmount : 0,
+      platformFeeIgstAmount: isDeliveryOrder ? pricingSummary.platformFeeIgstAmount : 0,
+      platformFeeGstPercentage: isDeliveryOrder ? pricingSummary.platformFeeGstPercentage : 0,
+      collectorType: 'RESTAURANT_DIRECT',
+      isEcoSection95: false,
+      ecoGstNumber: null,
+      placeOfSupplyStateCode: pricingSummary.placeOfSupplyStateCode,
       items: orderItems,
-      deliveryType: isThisTableOrder ? 'Dine-In' : (orderTypeId === 1 ? 'Dine-In' : 'Takeaway / Counter'),
+      deliveryType: isThisTableOrder ? 'Dine-In' : (isDeliveryOrder ? 'Delivery' : (orderTypeId === 1 ? 'Dine-In' : 'Takeaway / Counter')),
       paymentMode: 'CASH',
       paymentType: 'COUNTER_CASH',
       paymentMethod: 'COUNTER_CASH',
@@ -1000,20 +1383,22 @@ export default function CartModal({
       hardwareFingerprint: api.getHardwareFingerprint(),
       source: isThisTableOrder ? 'QR_DINEIN' : 'STORE_WEB',
       gstNumber: cleanGstNumber,
-      cgstPercentage: hasGst ? cgstPercentage : 0,
-      sgstPercentage: hasGst ? sgstPercentage : 0,
+      cgstPercentage: hasFoodGst ? cgstPercentage : 0,
+      sgstPercentage: hasFoodGst ? sgstPercentage : 0,
+      foodCgstPercentage: hasFoodGst ? cgstPercentage : 0,
+      foodSgstPercentage: hasFoodGst ? sgstPercentage : 0,
       subTotal,
-      cgstAmount: hasGst ? cgst : 0,
-      sgstAmount: hasGst ? sgst : 0,
-      taxAmount: hasGst ? taxAmount : 0,
+      cgstAmount: hasFoodGst ? cgst : 0,
+      sgstAmount: hasFoodGst ? sgst : 0,
+      taxAmount,
       totalAmount: grandTotal,
     };
 
-    const isDirectPlaceOrder = true;
+    // Direct Counter / Pay at Counter Order Flow
+    const isDirectPlaceOrder = paymentMethod !== 'cashfree' && paymentMethod !== 'razorpay';
 
     if (isDirectPlaceOrder) {
-      // Store Profile & Dine-In orders: Locked to Pay at Counter with Cashier Confirmation Required
-      // NEVER REDIRECT TO CASHFREE PAYMENT GATEWAY!
+      // Store Profile & Dine-In orders: Pay at Counter with Cashier Confirmation Required
       setSubmittingOrder(true);
       setProcessingPayment(false);
       try {
@@ -1032,7 +1417,7 @@ export default function CartModal({
           isSettled: false,
           requiresCashierConfirmation: true,
           source: isThisTableOrder ? 'QR_DINEIN' : 'STORE_WEB',
-          deliveryType: isThisTableOrder ? 'Dine-In' : (orderTypeId === 1 ? 'Dine-In' : 'Takeaway / Counter'),
+          deliveryType: isThisTableOrder ? 'Dine-In' : (isDeliveryOrder ? 'Delivery' : (orderTypeId === 1 ? 'Dine-In' : 'Takeaway / Counter')),
           orderTypeId: isThisTableOrder ? 1 : orderTypeId,
         };
 
@@ -1057,7 +1442,7 @@ export default function CartModal({
         if (typeof onClearCart === 'function') {
           await onClearCart();
         }
-        return; // ABSOLUTE RETURN - PREVENTS CASHFREE
+        return; // ABSOLUTE RETURN
       } catch (placeErr: any) {
         console.error('Counter place order error:', placeErr);
         logger.error('CHECKOUT', 'CHECKOUT_COUNTER_FAILED', placeErr, {
@@ -1067,15 +1452,186 @@ export default function CartModal({
         setErrorMsg(placeErr?.response?.data?.message || placeErr?.message || 'Unable to place order. Please alert restaurant staff.');
         setSubmittingOrder(false);
         setProcessingPayment(false);
-        return; // ABSOLUTE RETURN - PREVENTS CASHFREE EVEN ON ERROR
+        return;
       }
     }
 
-    // Double-guard: Dynamic QR and Table Orders MUST NEVER proceed to Cashfree
-    if (isThisTableOrder || isDynamicQr) {
-      setErrorMsg('Dynamic QR and Table orders must be placed directly at counter.');
+    // Double-guard: Online Payment is enabled for Home Delivery & Self-Pickup; Dine-In / Counter pay at counter
+    if (!deliveryRequiresOnline || isThisTableOrder || isDynamicQr) {
+      setErrorMsg('Online payment is available for Home Delivery and Self-Pickup orders. Please pay at counter for Dine-In / Counter orders.');
+      setPaymentMethod('payatcounter');
       setProcessingPayment(false);
       return;
+    }
+
+    // 3. Razorpay Online Prepaid Checkout Flow
+    if (paymentMethod === 'razorpay') {
+      setProcessingPayment(true);
+      try {
+        const isTableOrdering = catalog?.isTableOrderingEnabled !== false;
+        const effectiveTable = isTableOrdering && activeTable ? String(activeTable.id) : null;
+        const encRestId = catalog?.encryptedRestaurantId || api.encryptRestaurantId(restId);
+
+        logger.payment('RAZORPAY_INITIATED', `Initiating Razorpay checkout for ₹${grandTotal}`, {
+          amount: grandTotal,
+          isDeliveryOrder,
+        });
+
+        const checkoutRes: any = await api.initiateRazorpayCheckout({
+          restaurantId: restId,
+          encryptedRestaurantId: encRestId,
+          amount: Math.round(grandTotal * 100) / 100,
+          customerName: guestName.trim(),
+          customerPhone: cleanPhone,
+          customerEmail: `${cleanPhone}@menza.customer`,
+          tableNumber: effectiveTable || '',
+          orderNotes: remarks.trim(),
+        });
+
+        const razorpayOrderId =
+          checkoutRes?.orderId ||
+          checkoutRes?.OrderId ||
+          checkoutRes?.paymentSessionId ||
+          checkoutRes?.data?.orderId;
+
+        const razorpayKeyId =
+          checkoutRes?.keyId ||
+          checkoutRes?.KeyId ||
+          checkoutRes?.data?.keyId ||
+          catalog?.razorpayKeyId;
+
+        const amountPaise = Math.round(Number(checkoutRes?.amount ?? grandTotal) * 100);
+
+        if (!razorpayOrderId || !razorpayKeyId) {
+          throw new Error('Razorpay payment gateway did not return a valid order ID or key.');
+        }
+
+        const pendingRazorpayOrderPayload = {
+          ...orderPayload,
+          restaurantId: restId,
+          encryptedRestaurantId: encRestId,
+          customerName: guestName.trim() || 'Guest Diner',
+          name: guestName.trim() || 'Guest Diner',
+          customerPhone: cleanPhone,
+          mobileNumber: cleanPhone,
+          customerEmail: `${cleanPhone}@menza.customer`,
+          otpCode: isVerified ? null : (otpCode.trim() || null),
+          customerUserId: verifiedCustomer?.userId || null,
+          tableId: isTableOrdering && activeTable ? activeTable.id : null,
+          tableNumber: effectiveTable,
+          orderTypeId: activeTable ? 1 : orderTypeId,
+          deliveryType: activeTable ? 'Dine-In' : (isDeliveryOrder ? 'Delivery' : (orderTypeId === 1 ? 'Dine-In' : 'Takeaway / Counter')),
+          paymentMode: 'RAZORPAY',
+          paymentType: 'ONLINE_RAZORPAY',
+          paymentMethod: 'RAZORPAY',
+          paymentStatus: 'Paid',
+          orderStatus: 'Confirmed',
+          isOnline: true,
+          isSettled: false,
+          requiresCashierConfirmation: false,
+          paymentOrderId: razorpayOrderId,
+          razorpayOrderId,
+          subTotal,
+          itemTotal: subTotal,
+          orderAmount: subTotal,
+          gstNumber: cleanGstNumber,
+          cgstPercentage: hasFoodGst ? cgstPercentage : 0,
+          sgstPercentage: hasFoodGst ? sgstPercentage : 0,
+          cgstAmount: hasFoodGst ? cgst : 0,
+          sgstAmount: hasFoodGst ? sgst : 0,
+          deliveryFee: isDeliveryOrder ? deliveryFee : 0,
+          deliveryGstAmount: isDeliveryOrder ? deliveryGstAmount : 0,
+          platformFee,
+          platformFeeGstAmount: isDeliveryOrder ? platformFeeGstAmount : 0,
+          taxAmount,
+          totalAmount: grandTotal,
+          deviceId: api.getDeviceId(),
+          hardwareFingerprint: api.getHardwareFingerprint(),
+          items: orderItems,
+          createdAt: new Date().toISOString(),
+        };
+
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.setItem('pending_rzp_order_' + razorpayOrderId, JSON.stringify(pendingRazorpayOrderPayload));
+            localStorage.setItem('pending_rzp_order_latest', JSON.stringify(pendingRazorpayOrderPayload));
+            joinOrderGroup(razorpayOrderId);
+          } catch {}
+        }
+
+        const rzpSuccess = await openRazorpayCheckout({
+          key: razorpayKeyId,
+          amountPaise,
+          currency: checkoutRes?.currency || 'INR',
+          name: catalog?.restaurantName || 'MenzaOrder',
+          description: isDeliveryOrder ? 'Home Delivery Order' : 'Food Order',
+          orderId: razorpayOrderId,
+          prefill: {
+            name: guestName.trim(),
+            contact: cleanPhone,
+            email: `${cleanPhone}@menza.customer`,
+          },
+          notes: {
+            restaurantId: String(restId),
+            orderType: isDeliveryOrder ? 'Delivery' : 'Pickup',
+          },
+        });
+
+        const verifyRes: any = await api.verifyRazorpayPayment({
+          orderId: rzpSuccess.razorpay_order_id || razorpayOrderId,
+          restaurantId: restId,
+          razorpayPaymentId: rzpSuccess.razorpay_payment_id,
+          razorpaySignature: rzpSuccess.razorpay_signature,
+        });
+
+        const verifiedStatus = String(verifyRes?.paymentStatus || verifyRes?.status || '').toUpperCase();
+        if (!['SUCCESS', 'PAID', 'CAPTURED', 'COMPLETED'].includes(verifiedStatus)) {
+          throw new Error('Razorpay payment could not be verified. Please contact support if money was debited.');
+        }
+
+        const finalPayload = {
+          ...pendingRazorpayOrderPayload,
+          razorpayOrderId: rzpSuccess.razorpay_order_id || razorpayOrderId,
+          razorpayPaymentId: rzpSuccess.razorpay_payment_id,
+          paymentOrderId: rzpSuccess.razorpay_order_id || razorpayOrderId,
+          transactionId: rzpSuccess.razorpay_payment_id,
+        };
+
+        let placedRes: any = null;
+        if (typeof onPlaceOrder === 'function') {
+          placedRes = await onPlaceOrder(finalPayload);
+        } else {
+          placedRes = await api.placeOrder(finalPayload);
+        }
+
+        const placedOrderId = placedRes?.id || placedRes?.orderId || razorpayOrderId;
+
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.removeItem('pending_rzp_order_' + razorpayOrderId);
+            localStorage.removeItem('pending_rzp_order_latest');
+          } catch {}
+        }
+
+        setProcessingPayment(false);
+        onClose();
+        if (typeof onClearCart === 'function') {
+          await onClearCart();
+        }
+        if (typeof onOrderConfirmed === 'function') {
+          onOrderConfirmed(placedOrderId);
+        }
+        return;
+      } catch (rzpErr: any) {
+        logger.error('PAYMENT', 'RAZORPAY_CHECKOUT_FAILED', rzpErr, { amount: grandTotal });
+        setErrorMsg(
+          rzpErr?.isDismissed
+            ? 'Payment cancelled. Please complete Razorpay payment to place your order.'
+            : (rzpErr?.response?.data?.message || rzpErr?.message || 'Razorpay payment failed. Please try again.')
+        );
+        setProcessingPayment(false);
+        return;
+      }
     }
 
     if (paymentMethod === 'cashfree') {
@@ -1177,7 +1733,7 @@ export default function CartModal({
               : null,
           tableNumber: effectiveTable,
           orderTypeId: activeTable ? 1 : orderTypeId,
-          deliveryType: activeTable ? 'Dine-In' : (orderTypeId === 1 ? 'Dine-In' : 'Takeaway / Counter'),
+          deliveryType: activeTable ? 'Dine-In' : (isDeliveryOrder ? 'Delivery' : (orderTypeId === 1 ? 'Dine-In' : 'Takeaway / Counter')),
           paymentMode: 'CASHFREE',
           paymentType: 'ONLINE_CASHFREE',
           paymentStatus: 'Paid',
@@ -1188,11 +1744,11 @@ export default function CartModal({
           itemTotal: subTotal,
           orderAmount: subTotal,
           gstNumber: cleanGstNumber,
-          cgstPercentage: hasGst ? cgstPercentage : 0,
-          sgstPercentage: hasGst ? sgstPercentage : 0,
-          cgstAmount: hasGst ? cgst : 0,
-          sgstAmount: hasGst ? sgst : 0,
-          taxAmount: hasGst ? (cgst + sgst) : 0,
+          cgstPercentage: hasFoodGst ? cgstPercentage : 0,
+          sgstPercentage: hasFoodGst ? sgstPercentage : 0,
+          cgstAmount: hasFoodGst ? cgst : 0,
+          sgstAmount: hasFoodGst ? sgst : 0,
+          taxAmount,
           totalAmount: grandTotal,
           deviceId: api.getDeviceId(),
           hardwareFingerprint: api.getHardwareFingerprint(),
@@ -1330,12 +1886,12 @@ export default function CartModal({
   const selectedItemsCount = activeCartItems.length;
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={onClose}
-    >
+      <Modal
+        visible={visible}
+        transparent
+        animationType="slide"
+        onRequestClose={onClose}
+      >
       <View style={styles.overlay} className="responsive-modal-overlay">
         <View style={styles.sheetContainer} className="responsive-modal-sheet">
           {submittingOrder && (
@@ -1383,7 +1939,9 @@ export default function CartModal({
                   styles.paymentProcessingTitle
                 }
               >
-                Connecting to Cashfree Payment Gateway...
+                {paymentMethod === 'razorpay'
+                  ? 'Connecting to Razorpay Payment Gateway...'
+                  : 'Connecting to Cashfree Payment Gateway...'}
               </Text>
 
               <Text
@@ -1391,7 +1949,9 @@ export default function CartModal({
                   styles.paymentProcessingSubtitle
                 }
               >
-                Please wait while we redirect you to secure checkout. Do not close or refresh this page.
+                {paymentMethod === 'razorpay'
+                  ? 'Complete your secure prepaid payment in the Razorpay window. Do not refresh this page.'
+                  : 'Please wait while we redirect you to secure checkout. Do not close or refresh this page.'}
               </Text>
             </View>
           )}
@@ -2068,7 +2628,7 @@ export default function CartModal({
                           String(type.typeName || type.name || type.code || '').toLowerCase().includes('delivery')
                         );
 
-                        if (isDelivery) {
+                        if (isDelivery && !allowDeliveryOption) {
                           return null;
                         }
 
@@ -2108,6 +2668,237 @@ export default function CartModal({
                       }
                     )}
                   </View>
+
+                  {isDeliveryOrder && (
+                    <View
+                      style={{
+                        marginTop: 12,
+                        marginBottom: 14,
+                        padding: 14,
+                        borderRadius: 16,
+                        backgroundColor: '#eff6ff',
+                        borderWidth: 1,
+                        borderColor: '#bfdbfe',
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <Bike size={16} color="#1d4ed8" />
+                          <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#1e3a8a' }}>
+                            Delivery Location &amp; Address
+                          </Text>
+                        </View>
+                        <TouchableOpacity
+                          onPress={handleDetectGpsLocation}
+                          disabled={gpsDetecting}
+                          activeOpacity={0.8}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 5,
+                            backgroundColor: '#2563eb',
+                            paddingHorizontal: 10,
+                            paddingVertical: 6,
+                            borderRadius: 10,
+                          }}
+                        >
+                          {gpsDetecting ? (
+                            <ActivityIndicator size="small" color="#ffffff" />
+                          ) : (
+                            <LocateFixed size={13} color="#ffffff" />
+                          )}
+                          <Text style={{ fontSize: 11, fontWeight: '700', color: '#ffffff' }}>
+                            {gpsDetecting ? 'Detecting...' : (deliveryLat !== null ? 'Update GPS' : 'Use Current GPS')}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+
+                      {/* Saved Addresses Chips */}
+                      {savedAddresses.length > 0 && (
+                        <View style={{ marginBottom: 10 }}>
+                          <Text style={{ fontSize: 11, fontWeight: '700', color: '#334155', marginBottom: 6 }}>
+                            Saved Addresses
+                          </Text>
+                          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                            <View style={{ flexDirection: 'row', gap: 8 }}>
+                              {savedAddresses.map((addr: any) => {
+                                const isSel = selectedAddressId === addr.id;
+                                return (
+                                  <View
+                                    key={addr.id}
+                                    style={{
+                                      flexDirection: 'row',
+                                      alignItems: 'center',
+                                      gap: 6,
+                                      paddingHorizontal: 10,
+                                      paddingVertical: 6,
+                                      borderRadius: 10,
+                                      borderWidth: 1,
+                                      borderColor: isSel ? '#2563eb' : '#cbd5e1',
+                                      backgroundColor: isSel ? '#dbeafe' : '#ffffff',
+                                    }}
+                                  >
+                                    <TouchableOpacity
+                                      onPress={() => handleSelectSavedAddress(addr)}
+                                      style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}
+                                    >
+                                      {addr.label === 'Work' ? (
+                                        <Briefcase size={12} color={isSel ? '#1d4ed8' : '#64748b'} />
+                                      ) : (
+                                        <Home size={12} color={isSel ? '#1d4ed8' : '#64748b'} />
+                                      )}
+                                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: isSel ? '#1e3a8a' : '#334155', maxWidth: 140 }} numberOfLines={1}>
+                                        {addr.label}: {addr.houseFlatFloor || addr.fullAddress}
+                                      </Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity onPress={() => handleDeleteSavedAddress(addr.id)}>
+                                      <Trash2 size={12} color="#94a3b8" />
+                                    </TouchableOpacity>
+                                  </View>
+                                );
+                              })}
+                            </View>
+                          </ScrollView>
+                        </View>
+                      )}
+
+                      {/* Embedded Live Map Preview for Delivery / Update GPS */}
+                      {deliveryLat !== null && deliveryLng !== null && (
+                        <View style={{ marginBottom: 8 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
+                            <Text style={{ fontSize: 11, fontWeight: '700', color: '#1e3a8a' }}>
+                              Delivery Pin Map
+                            </Text>
+                            <TouchableOpacity onPress={() => setShowDeliveryMap((prev) => !prev)}>
+                              <Text style={{ fontSize: 11, fontWeight: '700', color: '#2563eb' }}>
+                                {showDeliveryMap ? 'Hide Map' : 'Show Map'}
+                              </Text>
+                            </TouchableOpacity>
+                          </View>
+                          {showDeliveryMap && (
+                            <DeliveryLocationMap
+                              latitude={deliveryLat}
+                              longitude={deliveryLng}
+                              restaurantLat={catalog?.latitude ?? null}
+                              restaurantLng={catalog?.longitude ?? null}
+                              restaurantName={catalog?.restaurantName || 'Restaurant'}
+                              onChangeLocation={handleMapLocationChange}
+                            />
+                          )}
+                        </View>
+                      )}
+
+                      {/* Address Label Selector */}
+                      <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
+                        {(['Home', 'Work', 'Other'] as const).map((lbl) => (
+                          <TouchableOpacity
+                            key={lbl}
+                            onPress={() => setDeliveryLabel(lbl)}
+                            style={{
+                              paddingHorizontal: 10,
+                              paddingVertical: 5,
+                              borderRadius: 8,
+                              backgroundColor: deliveryLabel === lbl ? '#1e40af' : '#ffffff',
+                              borderWidth: 1,
+                              borderColor: deliveryLabel === lbl ? '#1e40af' : '#cbd5e1',
+                            }}
+                          >
+                            <Text style={{ fontSize: 11, fontWeight: '700', color: deliveryLabel === lbl ? '#ffffff' : '#475569' }}>
+                              {lbl}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+
+                      <TextInput
+                        style={[styles.textInput, { backgroundColor: '#ffffff', marginBottom: 8 }] as any}
+                        placeholder="House / Flat / Floor No. *"
+                        placeholderTextColor="#64748b"
+                        value={deliveryHouseFlat}
+                        onChangeText={setDeliveryHouseFlat}
+                      />
+
+                      <TextInput
+                        style={[styles.textInput, { backgroundColor: '#ffffff', marginBottom: 8 }] as any}
+                        placeholder="Street, Area / Colony, Full Address *"
+                        placeholderTextColor="#64748b"
+                        value={deliveryAddressText}
+                        onChangeText={setDeliveryAddressText}
+                      />
+
+                      <TextInput
+                        style={[styles.textInput, { backgroundColor: '#ffffff', marginBottom: 8 }] as any}
+                        placeholder="Nearby Landmark (optional)"
+                        placeholderTextColor="#64748b"
+                        value={deliveryLandmark}
+                        onChangeText={setDeliveryLandmark}
+                      />
+
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flex: 1 }}>
+                          <MapPin size={13} color={deliveryLat !== null ? '#15803d' : '#dc2626'} />
+                          <Text style={{ fontSize: 11, fontWeight: '600', color: deliveryLat !== null ? '#166534' : '#b91c1c' }} numberOfLines={1}>
+                            {deliveryLat !== null && deliveryLng !== null
+                              ? `GPS Locked (${deliveryLat.toFixed(4)}, ${deliveryLng.toFixed(4)})`
+                              : 'GPS location required to verify distance'}
+                          </Text>
+                        </View>
+                        <TouchableOpacity
+                          onPress={handleSaveCurrentAddress}
+                          disabled={savingAddress}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 4,
+                            backgroundColor: '#ffffff',
+                            borderWidth: 1,
+                            borderColor: '#93c5fd',
+                            paddingHorizontal: 9,
+                            paddingVertical: 5,
+                            borderRadius: 8,
+                          }}
+                        >
+                          <Plus size={12} color="#1d4ed8" />
+                          <Text style={{ fontSize: 11, fontWeight: '700', color: '#1d4ed8' }}>
+                            {savingAddress ? 'Saving...' : 'Save Address'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+
+                      {gpsError ? (
+                        <Text style={{ fontSize: 11, fontWeight: '600', color: '#dc2626', marginTop: 6 }}>
+                          {gpsError}
+                        </Text>
+                      ) : null}
+
+                      {/* Live Delivery Serviceability Status */}
+                      {checkingServiceability ? (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 }}>
+                          <ActivityIndicator size="small" color="#2563eb" />
+                          <Text style={{ fontSize: 11.5, fontWeight: '600', color: '#1e40af' }}>
+                            Checking delivery radius &amp; fee...
+                          </Text>
+                        </View>
+                      ) : serviceability ? (
+                        <View
+                          style={{
+                            marginTop: 8,
+                            padding: 9,
+                            borderRadius: 10,
+                            backgroundColor: serviceability.isServiceable ? '#dcfce7' : '#fee2e2',
+                            borderWidth: 1,
+                            borderColor: serviceability.isServiceable ? '#86efac' : '#fca5a5',
+                          }}
+                        >
+                          <Text style={{ fontSize: 11.5, fontWeight: '700', color: serviceability.isServiceable ? '#166534' : '#991b1b' }}>
+                            {serviceability.isServiceable
+                              ? `✓ Deliverable (~${Number(serviceability.estimatedRoadDistanceKm || serviceability.straightDistanceKm || 0).toFixed(1)} km road) • ${deliveryFee > 0 ? `Fee ₹${deliveryFee}` : 'Free Delivery'}`
+                              : `✕ ${serviceability.reason || 'Out of delivery range or below minimum order'}`}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  )}
 
                   <View
                     style={styles.inputGroup}
@@ -2204,7 +2995,7 @@ export default function CartModal({
                   </View>
                 </View>
 
-                {(isTableOrder || isDynamicQr || activeTable) ? (
+                {(isTableOrder || isDynamicQr || activeTable) && (
                   <View style={{
                     marginTop: 14,
                     padding: 14,
@@ -2232,7 +3023,7 @@ export default function CartModal({
                         Dine-In • Table {activeTable?.tableName || activeTable?.tableNumber || activeTable?.id || 'Table'}
                       </Text>
                       <Text style={{ fontSize: 11, color: '#15803d', marginTop: 3, lineHeight: 16 }}>
-                        Pay at Counter • Cashier Confirmation Required. Dishes will be prepared upon confirmation.
+                        Select your preferred payment method below.
                       </Text>
                       {typeof activeTable?.sessionRemainingSeconds === 'number' && activeTable.sessionRemainingSeconds > 0 && (
                         <Text style={{ fontSize: 11, color: '#166534', fontWeight: '700', marginTop: 3 }}>
@@ -2241,58 +3032,92 @@ export default function CartModal({
                       )}
                     </View>
                   </View>
-                ) : (
-                  <View style={styles.formSection}>
-                    <Text style={styles.sectionTitle}>
-                      Payment Method
-                    </Text>
+                )}
 
-                    {/* Online payment option is disabled / invisible (visible: false) */}
-                    {isOnlinePaymentVisible && (
-                      <View style={styles.paymentMethodRow}>
-                        <View style={[styles.paymentCard, styles.paymentCardActive, { flex: 1 }]}>
-                          <CreditCard size={22} color="#10b981" />
-                          <View style={{ flex: 1 }}>
-                            <Text style={[styles.paymentCardTitle, styles.paymentCardTitleActive]}>
-                              Online Direct Pay
-                            </Text>
-                            <Text style={styles.paymentCardSub}>
-                              UPI (GPay / PhonePe / Paytm) • Cards • NetBanking
-                            </Text>
-                            <Text style={{ fontSize: 11, color: '#10b981', fontWeight: '700', marginTop: 4 }}>
-                              ⚡ Instant Auto-Confirmed & Kitchen Dispatched
-                            </Text>
-                          </View>
-                        </View>
-                      </View>
-                    )}
+                <View style={styles.formSection}>
+                  <Text style={styles.sectionTitle}>
+                    Payment Method
+                  </Text>
 
-                    {/* Pay at Counter option (Active & Only payment option) */}
-                    <View style={styles.paymentMethodRow}>
+                  {/* Online Payment (Razorpay / Cashfree Gateway) enabled for Home Delivery & Self-Pickup */}
+                  {!isTableOrder && !isDynamicQr && deliveryRequiresOnline && (
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      onPress={() => setPaymentMethod(activeOnlineGateway)}
+                      style={[styles.paymentMethodRow, { marginBottom: 10 }]}
+                    >
                       <View
                         style={[
                           styles.paymentCard,
-                          styles.paymentCardActive,
-                          { flex: 1, borderColor: '#10b981', backgroundColor: '#f0fdf4' }
+                          (paymentMethod === 'cashfree' || paymentMethod === 'razorpay') && styles.paymentCardActive,
+                          (paymentMethod === 'cashfree' || paymentMethod === 'razorpay') && { borderColor: '#2563eb', backgroundColor: '#eff6ff' },
+                          { flex: 1 },
                         ]}
                       >
-                        <IndianRupee size={22} color="#15803d" />
+                        <CreditCard size={22} color={(paymentMethod === 'cashfree' || paymentMethod === 'razorpay') ? '#1d4ed8' : '#64748b'} />
                         <View style={{ flex: 1 }}>
-                          <Text style={[styles.paymentCardTitle, { color: '#166534' }]}>
-                            Pay at Counter
+                          <Text style={[styles.paymentCardTitle, (paymentMethod === 'cashfree' || paymentMethod === 'razorpay') && { color: '#1e3a8a' }]}>
+                            Pay Online (UPI / Cards / NetBanking)
                           </Text>
-                          <Text style={[styles.paymentCardSub, { color: '#15803d' }]}>
-                            Cash / UPI at Counter • Cashier Confirmation Required
-                          </Text>
-                          <Text style={{ fontSize: 11, color: '#166534', fontWeight: '700', marginTop: 4 }}>
-                            ⏳ Confirmation Required: Dishes prepared once cashier accepts order
+                          <Text style={[styles.paymentCardSub, (paymentMethod === 'cashfree' || paymentMethod === 'razorpay') && { color: '#1d4ed8' }]}>
+                            {isRazorpayActive
+                              ? 'Instant Prepaid Checkout • Secured by Razorpay'
+                              : 'Instant Prepaid Checkout • Secured by Cashfree'}
                           </Text>
                         </View>
-                        <CheckCircle2 size={18} color="#15803d" />
+                        {(paymentMethod === 'cashfree' || paymentMethod === 'razorpay') ? (
+                          <CheckCircle2 size={18} color="#1d4ed8" />
+                        ) : (
+                          <View style={{ width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, borderColor: '#cbd5e1' }} />
+                        )}
                       </View>
+                    </TouchableOpacity>
+                  )}
+
+                  {/* Pay at Counter option (Dine-In / Counter ONLY) */}
+                  {!deliveryRequiresOnline ? (
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      onPress={() => setPaymentMethod('payatcounter')}
+                      style={[styles.paymentMethodRow, { marginTop: 10 }]}
+                    >
+                      <View
+                        style={[
+                          styles.paymentCard,
+                          paymentMethod === 'payatcounter' && styles.paymentCardActive,
+                          paymentMethod === 'payatcounter' && { borderColor: '#10b981', backgroundColor: '#f0fdf4' },
+                          { flex: 1 }
+                        ]}
+                      >
+                        <IndianRupee size={22} color={paymentMethod === 'payatcounter' ? '#15803d' : '#64748b'} />
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.paymentCardTitle, paymentMethod === 'payatcounter' && { color: '#166534' }]}>
+                            {isDeliveryOrder ? 'Cash on Delivery' : 'Pay at Counter'}
+                          </Text>
+                          <Text style={[styles.paymentCardSub, paymentMethod === 'payatcounter' && { color: '#15803d' }]}>
+                            {isDeliveryOrder
+                              ? 'Pay cash / UPI upon doorstep arrival'
+                              : 'Cash / UPI at Counter • Cashier Confirmation Required'}
+                          </Text>
+                          <Text style={{ fontSize: 11, color: '#64748b', fontWeight: '500', marginTop: 4 }}>
+                            Dishes prepared once cashier accepts order
+                          </Text>
+                        </View>
+                        {paymentMethod === 'payatcounter' ? (
+                          <CheckCircle2 size={18} color="#15803d" />
+                        ) : (
+                          <View style={{ width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, borderColor: '#cbd5e1' }} />
+                        )}
+                      </View>
+                    </TouchableOpacity>
+                  ) : (
+                    <View style={{ marginTop: 8, padding: 10, borderRadius: 10, backgroundColor: '#fef3c7', borderWidth: 1, borderColor: '#fde68a' }}>
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#92400e' }}>
+                        🔒 Prepaid online payment is required for {isDeliveryOrder ? 'home delivery' : 'self-pickup'} orders.
+                      </Text>
                     </View>
-                  </View>
-                )}
+                  )}
+                </View>
 
                 <View
                   style={styles.summarySection}
@@ -2373,7 +3198,7 @@ export default function CartModal({
                     </View>
                   ) : null}
 
-                  {hasGst && taxAmount > 0 ? (
+                  {taxAmount > 0 ? (
                     <>
                       <View
                         style={styles.summaryRow}
@@ -2381,11 +3206,8 @@ export default function CartModal({
                         <Text
                           style={styles.summaryLabel}
                         >
-                          CGST{' '}
-                          {cgstPercentage >
-                          0
-                            ? `(${cgstPercentage}%)`
-                            : ''}
+                          Food CGST{' '}
+                          {cgstPercentage > 0 ? `(${cgstPercentage}%)` : ''}
                         </Text>
 
                         <Text
@@ -2401,11 +3223,8 @@ export default function CartModal({
                         <Text
                           style={styles.summaryLabel}
                         >
-                          SGST{' '}
-                          {sgstPercentage >
-                          0
-                            ? `(${sgstPercentage}%)`
-                            : ''}
+                          Food SGST{' '}
+                          {sgstPercentage > 0 ? `(${sgstPercentage}%)` : ''}
                         </Text>
 
                         <Text
@@ -2421,22 +3240,19 @@ export default function CartModal({
                         <Text
                           style={styles.summaryLabel}
                         >
-                          Total Tax (GST)
+                          Total Food GST
                         </Text>
 
                         <Text
                           style={styles.summaryValue}
                         >
-                          ₹
-                          {money(
-                            taxAmount
-                          )}
+                          ₹{money(taxAmount)}
                         </Text>
                       </View>
                     </>
                   ) : null}
 
-                  {hasGst && cleanGstNumber ? (
+                  {cleanGstNumber ? (
                     <View
                       style={
                         styles.summaryRow
@@ -2447,29 +3263,77 @@ export default function CartModal({
                           styles.gstNumberLabel
                         }
                       >
-                        GSTIN: {cleanGstNumber}
+                        Restaurant GSTIN: {cleanGstNumber}
                       </Text>
                     </View>
                   ) : null}
 
-                  <View
-                    style={
-                      styles.zeroFeeBadge
-                    }
-                  >
-                    <ShieldCheck
-                      size={14}
-                      color="#10b981"
-                    />
-
-                    <Text
+                  {isDeliveryOrder ? (
+                    <>
+                      <View style={styles.summaryRow}>
+                        <Text style={styles.summaryLabel}>
+                          Delivery Fee
+                        </Text>
+                        <Text style={[styles.summaryValue, deliveryFee === 0 && { color: '#15803d', fontWeight: '700' }]}>
+                          {deliveryFee === 0 ? 'FREE' : `₹${money(deliveryFee)}`}
+                        </Text>
+                      </View>
+                      {deliveryGstAmount > 0 ? (
+                        <View style={styles.summaryRow}>
+                          <Text style={styles.summaryLabel}>
+                            Delivery GST ({pricingSummary.deliveryGstPercentage}% · {pricingSummary.isInterState ? 'IGST' : 'CGST+SGST'})
+                          </Text>
+                          <Text style={styles.summaryValue}>
+                            ₹{money(deliveryGstAmount)}
+                          </Text>
+                        </View>
+                      ) : null}
+                      {platformFee > 0 ? (
+                        <View style={styles.summaryRow}>
+                          <Text style={styles.summaryLabel}>
+                            Platform Fee
+                          </Text>
+                          <Text style={styles.summaryValue}>
+                            ₹{money(platformFee)}
+                          </Text>
+                        </View>
+                      ) : null}
+                      {platformFeeGstAmount > 0 ? (
+                        <View style={styles.summaryRow}>
+                          <Text style={styles.summaryLabel}>
+                            Platform Fee GST ({pricingSummary.platformFeeGstPercentage}% · {pricingSummary.isInterState ? 'IGST' : 'CGST+SGST'})
+                          </Text>
+                          <Text style={styles.summaryValue}>
+                            ₹{money(platformFeeGstAmount)}
+                          </Text>
+                        </View>
+                      ) : null}
+                      <View style={styles.summaryRow}>
+                        <Text style={styles.gstNumberLabel}>
+                          Billed By: {catalog?.restaurantName || 'Restaurant'}
+                        </Text>
+                      </View>
+                    </>
+                  ) : (
+                    <View
                       style={
-                        styles.zeroFeeBadgeText
+                        styles.zeroFeeBadge
                       }
                     >
-                      Zero Platform & Payment Gateway Fee for Customers
-                    </Text>
-                  </View>
+                      <ShieldCheck
+                        size={14}
+                        color="#10b981"
+                      />
+
+                      <Text
+                        style={
+                          styles.zeroFeeBadgeText
+                        }
+                      >
+                        Zero Platform &amp; Payment Gateway Fee for Customers
+                      </Text>
+                    </View>
+                  )}
 
                   <View
                     style={styles.divider}
@@ -2610,7 +3474,9 @@ export default function CartModal({
                             : 'KITCHEN CLOSED FOR ORDERING')
                         : Boolean(activeTable?.isSessionExpired && !activeTable?.isDiningActive)
                         ? 'SESSION EXPIRED • RE-SCAN TABLE QR'
-                        : ((isTableOrder || isDynamicQr || isPayAtCounterOnly) ? `PLACE ORDER • ₹${money(grandTotal)}` : `PAY ONLINE & PLACE ORDER • ₹${money(grandTotal)}`)}
+                        : ((paymentMethod === 'razorpay' || paymentMethod === 'cashfree')
+                            ? `PAY & PLACE ORDER • ₹${money(grandTotal)}`
+                            : `PLACE ORDER • ₹${money(grandTotal)}`)}
                     </Text>
 
                     <ArrowRight
@@ -2675,7 +3541,7 @@ const styles = StyleSheet.create({
   },
 
   headerSubTitle: {
-    color: '#D33401',
+    color: '#E85D04',
     fontSize: 12,
     fontWeight: '600',
     marginTop: 1,
@@ -2720,15 +3586,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(211, 52, 1, 0.1)',
+    backgroundColor: 'rgba(232, 93, 4, 0.1)',
     borderWidth: 1,
-    borderColor: '#D33401',
+    borderColor: '#E85D04',
     padding: 10,
     borderRadius: 12,
   },
 
   outOfStockBannerText: {
-    color: '#D33401',
+    color: '#E85D04',
     fontSize: 12,
     fontWeight: '600',
     flex: 1,
@@ -2927,7 +3793,7 @@ const styles = StyleSheet.create({
     width: 22,
     height: 22,
     borderRadius: 4,
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3129,8 +3995,8 @@ const styles = StyleSheet.create({
   },
 
   paymentCardActive: {
-    borderColor: '#D33401',
-    backgroundColor: '#FFF1EC',
+    borderColor: '#E85D04',
+    backgroundColor: '#FFF4EC',
   },
 
   paymentCardTitle: {
@@ -3140,7 +4006,7 @@ const styles = StyleSheet.create({
   },
 
   paymentCardTitleActive: {
-    color: '#D33401',
+    color: '#E85D04',
   },
 
   paymentCardSub: {
@@ -3261,10 +4127,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
     paddingVertical: 13,
     borderRadius: 16,
-    shadowColor: '#D33401',
+    shadowColor: '#E85D04',
     shadowOffset: {
       width: 0,
       height: 4,
@@ -3324,7 +4190,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   inputHelperText: {
-    color: '#D33401',
+    color: '#E85D04',
     fontSize: 11,
     fontWeight: '600',
   },
@@ -3337,7 +4203,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   sendOtpBtn: {
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 12,
@@ -3515,7 +4381,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   resendBtnText: {
-    color: '#D33401',
+    color: '#E85D04',
     fontSize: 11,
     fontWeight: '700',
   },
@@ -3599,5 +4465,309 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     textAlign: 'center',
+  },
+  // Direct NPCI UPI Modal Styles
+  upiModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+    zIndex: 9999,
+  },
+  upiModalCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 20,
+    width: '100%',
+    maxWidth: 440,
+    padding: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.18,
+    shadowRadius: 20,
+    elevation: 10,
+  },
+  upiModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+  },
+  upiModalTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+  upiAmountCard: {
+    backgroundColor: '#f0fdf4',
+    borderWidth: 1,
+    borderColor: '#bbf7d0',
+    borderRadius: 14,
+    padding: 14,
+    alignItems: 'center',
+    marginVertical: 10,
+  },
+  upiAmountLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#166534',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  upiAmountValue: {
+    fontSize: 28,
+    fontWeight: '900',
+    color: '#15803d',
+    marginVertical: 4,
+  },
+  upiOrderBadge: {
+    backgroundColor: '#dcfce7',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 20,
+    marginTop: 2,
+  },
+  upiOrderBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#15803d',
+  },
+  upiPayeeBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 12,
+    padding: 12,
+    marginVertical: 6,
+    gap: 8,
+  },
+  upiPayeeLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#64748b',
+    textTransform: 'uppercase',
+  },
+  upiPayeeName: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0f172a',
+    marginTop: 2,
+  },
+  upiPayeeId: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#0284c7',
+    marginTop: 1,
+  },
+  upiCopyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 8,
+  },
+  upiCopyBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  upiSectionHeading: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748b',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: 4,
+  },
+  upiAppBtnPrimary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#15803d',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    shadowColor: '#15803d',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  upiAppBtnPrimaryText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  upiAppBtnRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 4,
+  },
+  upiAppBtnSecondary: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 10,
+  },
+  upiAppBtnSecondaryText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  upiQrToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 10,
+    marginVertical: 6,
+  },
+  upiQrToggleText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  upiQrBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 16,
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 14,
+    marginVertical: 8,
+  },
+  upiQrHint: {
+    fontSize: 11,
+    color: '#64748b',
+    marginTop: 8,
+    textAlign: 'center',
+  },
+  upiAutoReturnCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#f0fdf4',
+    borderWidth: 1,
+    borderColor: '#dcfce7',
+    borderRadius: 10,
+    padding: 10,
+    marginVertical: 6,
+  },
+  upiAutoReturnText: {
+    flex: 1,
+    fontSize: 11,
+    color: '#166534',
+    lineHeight: 16,
+    fontWeight: '500',
+  },
+  upiUtrCard: {
+    backgroundColor: '#fafaf9',
+    borderWidth: 1,
+    borderColor: '#e7e5e4',
+    borderRadius: 12,
+    padding: 12,
+    marginVertical: 8,
+  },
+  upiUtrTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#292524',
+    marginBottom: 6,
+  },
+  upiUtrInputRow: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+  },
+  upiUtrInput: {
+    flex: 1,
+    height: 42,
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#d6d3d1',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#1c1917',
+    letterSpacing: 1,
+  },
+  upiPasteBtn: {
+    backgroundColor: '#e7e5e4',
+    paddingHorizontal: 12,
+    height: 42,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: 8,
+  },
+  upiPasteBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#44403c',
+  },
+  upiUtrError: {
+    color: '#dc2626',
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 4,
+  },
+  upiUtrHelpBox: {
+    backgroundColor: '#f5f5f4',
+    borderRadius: 8,
+    padding: 8,
+    marginTop: 8,
+    gap: 4,
+  },
+  upiUtrHelpItem: {
+    fontSize: 11,
+    color: '#57534e',
+    lineHeight: 15,
+  },
+  upiModalFooter: {
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#f1f5f9',
+    gap: 8,
+  },
+  upiSubmitUtrBtn: {
+    backgroundColor: '#15803d',
+    paddingVertical: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  upiSubmitUtrBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  upiCancelBtn: {
+    paddingVertical: 8,
+    alignItems: 'center',
+  },
+  upiCancelBtnText: {
+    color: '#64748b',
+    fontSize: 12,
+    fontWeight: '600',
   },
 });

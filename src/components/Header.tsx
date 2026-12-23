@@ -7,7 +7,7 @@ import {
   MapPin,
   Bell,
 } from 'lucide-react';
-import { getOriginalImageUrl } from '../services/api';
+import { getOriginalImageUrl, IMAGE_NOT_AVAILABLE } from '../services/api';
 import { Order, Table, StoreOperatingStatus } from '../types';
 
 interface SkeletonBoxProps {
@@ -61,7 +61,16 @@ interface StoreLogoImageProps {
 function StoreLogoImage({ uri, sources = [], size = 42, style, onError }: StoreLogoImageProps) {
   const candidateList = React.useMemo(() => {
     const raw = Array.isArray(sources) && sources.length > 0 ? sources : [uri];
-    return raw.filter((u): u is string => Boolean(u && typeof u === 'string' && u.trim().length > 0));
+    return raw.filter((u): u is string => {
+      if (!u || typeof u !== 'string') return false;
+      const trimmed = u.trim();
+      return (
+        trimmed.length > 0 &&
+        trimmed.toLowerCase() !== 'null' &&
+        trimmed.toLowerCase() !== 'undefined' &&
+        trimmed !== IMAGE_NOT_AVAILABLE
+      );
+    });
   }, [uri, sources]);
 
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -74,6 +83,21 @@ function StoreLogoImage({ uri, sources = [], size = 42, style, onError }: StoreL
   const activeUri = candidateList[currentIndex];
 
   if (!activeUri || currentIndex >= candidateList.length) {
+    if (typeof window !== 'undefined') {
+      return (
+        <img
+          src="/images/restaurants/default-restaurant-logo.svg"
+          alt="Restaurant Logo"
+          style={{
+            width: size,
+            height: size,
+            objectFit: 'cover',
+            borderRadius: Math.round(size * 0.26),
+            display: 'block',
+          }}
+        />
+      );
+    }
     return <Store size={Math.round(size * 0.52)} color="#FFFFFF" />;
   }
 
@@ -440,7 +464,7 @@ export default function Header({
                 accessibilityLabel="View Orders"
                 title="View Orders"
               >
-                <OrderIcon size={isMobile ? 16 : 16} color="#D33401" strokeWidth={2.2} />
+                <OrderIcon size={isMobile ? 16 : 16} color="#E85D04" strokeWidth={2.2} />
                 {!isMobile && (
                   <>
                     <Text style={styles.orderButtonText}>Orders</Text>
@@ -714,7 +738,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 10,
     borderRadius: 18,
-    backgroundColor: '#FFF1EC',
+    backgroundColor: '#FFF4EC',
     borderWidth: 1,
     borderColor: '#F3C8BA',
     gap: 4,
@@ -725,7 +749,7 @@ const styles = StyleSheet.create({
     transform: [{ scale: 0.96 }],
   },
   orderButtonText: {
-    color: '#D33401',
+    color: '#E85D04',
     fontSize: 11.5,
     fontWeight: '700',
   },
@@ -733,7 +757,7 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
     marginLeft: 1,
   },
   orderDotGreen: {
@@ -747,7 +771,7 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
     borderWidth: 1.5,
     borderColor: '#FFFFFF',
   },
@@ -755,11 +779,11 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
-    shadowColor: '#D33401',
+    shadowColor: '#E85D04',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.28,
     shadowRadius: 5,

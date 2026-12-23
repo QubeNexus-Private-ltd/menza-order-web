@@ -72,8 +72,8 @@ const STATUS_RANKS = {
   settled: 4,
 };
 
-const PAYMENT_MODE_ONLINE = ['ONLINE', 'CASHFREE', 'UPI'];
-const PAYMENT_METHOD_ONLINE = ['CASHFREE', 'CASHFREE_SPLIT', 'ONLINE', 'UPI'];
+const PAYMENT_MODE_ONLINE = ['ONLINE', 'CASHFREE', 'RAZORPAY', 'ONLINE_RAZORPAY', 'UPI'];
+const PAYMENT_METHOD_ONLINE = ['CASHFREE', 'CASHFREE_SPLIT', 'RAZORPAY', 'ONLINE_RAZORPAY', 'ONLINE', 'UPI'];
 const PAYMENT_STATES_PAID = ['PAID', 'SUCCESS', 'COMPLETED', 'CAPTURED'];
 const TERMINAL_STATUSES = ['Served', 'Delivered', 'Cancelled'];
 
@@ -125,8 +125,9 @@ const getOrderStatusInfo = (ord, isKitchenActiveOverride = null, catalog = null,
     PAYMENT_METHOD_ONLINE.includes(paymentMethod) ||
     ord?.isOnline === true;
 
-  const isPaid = PAYMENT_STATES_PAID.includes(paymentState) || Boolean(ord?.settledDateUtc) || ord?.isSettled === true || isOnline;
-  const isAwaitingPayment = isOnline && !isPaid;
+  const isPaid = PAYMENT_STATES_PAID.includes(paymentState) || Boolean(ord?.settledDateUtc) || ord?.isSettled === true;
+  const isDirectUpi = paymentMode === 'DIRECT_UPI' || paymentMethod === 'DIRECT_UPI';
+  const isAwaitingPayment = !isPaid;
 
   let rawStatus = 'Pending';
   let badge = null;
@@ -187,6 +188,7 @@ const getOrderStatusInfo = (ord, isKitchenActiveOverride = null, catalog = null,
       isKitchenActive: true,
       isOnline,
       isPaid,
+      isDirectUpi,
       isAwaitingPayment,
       ...badge,
     };
@@ -240,6 +242,7 @@ const getOrderStatusInfo = (ord, isKitchenActiveOverride = null, catalog = null,
       isKitchenActive: false,
       isOnline,
       isPaid,
+      isDirectUpi,
       isAwaitingPayment,
       ...badge,
     };
@@ -294,6 +297,14 @@ const hasOrderTableId = (ord) => {
   return String(tid).trim().length > 0;
 };
 
+const isHomeDeliveryOrder = (ord) =>
+  !hasOrderTableId(ord) &&
+  (Boolean(ord?.isHomeDelivery || ord?.IsHomeDelivery || ord?.deliveryAddress || ord?.DeliveryAddress) ||
+    Number(ord?.orderTypeId ?? ord?.OrderTypeId) === 3 ||
+    ['delivery', 'homedelivery', 'home-delivery'].includes(
+      normalizeDeliveryType(ord?.deliveryType || ord?.DeliveryType || ord?.orderTypeName || ord?.OrderTypeName)
+    ));
+
 const isDineInOrder = (ord) =>
   hasOrderTableId(ord) ||
   ['dine-in', 'dine-in-order', 'dinein'].includes(
@@ -303,16 +314,21 @@ const isDineInOrder = (ord) =>
   ord?.OrderTypeId === 1;
 
 const getOrderDiningType = (ord) =>
-  isDineInOrder(ord) ? 'Dine-In' : 'Self Pickup';
+  isHomeDeliveryOrder(ord) ? 'Home Delivery' : (isDineInOrder(ord) ? 'Dine-In' : 'Self Pickup');
 
-const getOrderChannelText = (ord) =>
-  isDineInOrder(ord)
+const getOrderChannelText = (ord) => {
+  if (isHomeDeliveryOrder(ord)) {
+    const addr = String(ord?.deliveryAddress || ord?.DeliveryAddress || '').trim();
+    return addr ? `Delivery • ${addr.slice(0, 32)}${addr.length > 32 ? '…' : ''}` : 'Home Delivery';
+  }
+  return isDineInOrder(ord)
     ? ord?.tableName
       ? `Dine-In • ${ord.tableName}`
       : hasOrderTableId(ord)
       ? `Dine-In • Table #${ord.tableId}`
       : 'Dine-In'
     : 'Self Pickup';
+};
 
 const getItemUnitName = (item) =>
   item?.unitName ||
@@ -469,7 +485,12 @@ export default function OrderTrackerModal({
       orderId: cleanOrderId,
       customerName: target.customerName || target.Name || target.name,
       tableName: activeTable?.tableName || target.tableName,
-      orderType: activeTable ? 'Dine-In' : 'Takeaway',
+      orderType: isHomeDeliveryOrder(target) ? 'Home Delivery' : (isDineInOrder(target) ? 'Dine-In' : 'Takeaway'),
+      deliveryAddress: target.deliveryAddress || target.DeliveryAddress || undefined,
+      deliveryFee: Number(target.deliveryFee || 0),
+      deliveryGstAmount: Number(target.deliveryGstAmount || 0),
+      platformFee: Number(target.platformFee || 0),
+      fssaiNumber: target.fssaiNumber || catalog?.fssaiNumber || undefined,
       items: (orderItems || []).map((it: any) => ({
         itemName: it.itemName || it.name || it.ItemName,
         quantity: Number(it.quantity || it.Quantity || 1),
@@ -815,6 +836,7 @@ export default function OrderTrackerModal({
         normalizedStatus,
         isOnline,
         isPaid,
+        isDirectUpi,
         isAwaitingPayment,
         badgeColor,
         badgeBg,
@@ -909,11 +931,17 @@ export default function OrderTrackerModal({
       : 0;
 
     const hasGstBifurcation = Boolean(hasGst && cleanOrderGst && cgst > 0 && sgst > 0);
+    const discountAmt = Number(curOrder.discountAmount ?? 0) || 0;
+    const isHomeDeliv = isHomeDeliveryOrder(curOrder);
+    const deliveryFeeVal = Number(curOrder.deliveryFee ?? 0) || 0;
+    const deliveryGstVal = Number(curOrder.deliveryGstAmount ?? 0) || 0;
+    const platformFeeVal = Number(curOrder.platformFee ?? 0) || 0;
+    const deliveryAddressText = String(curOrder.deliveryAddress || '').trim();
 
     const grandTotal =
       Number(
         (curOrder.totalAmount > 0 ? curOrder.totalAmount : null) ??
-          (subtotal + cgst + sgst)
+          Math.max(0, subtotal - discountAmt + cgst + sgst + deliveryFeeVal + deliveryGstVal + platformFeeVal)
       ) || 0;
 
     const tokenNumber = getOrderTokenNumber(curOrder);
@@ -951,7 +979,7 @@ export default function OrderTrackerModal({
           >
             <ArrowLeft
               size={16}
-              color="#D33401"
+              color="#E85D04"
             />
 
             <Text
@@ -1038,7 +1066,7 @@ export default function OrderTrackerModal({
               >
                 <Tag
                   size={13}
-                  color="#D33401"
+                  color="#E85D04"
                 />
 
                 <Text
@@ -1152,7 +1180,7 @@ export default function OrderTrackerModal({
             <View style={styles.waiterCardHeader}>
               <View style={styles.waiterCardHeaderLeft}>
                 <View style={styles.waiterIconBadge}>
-                  <Bell size={15} color="#D33401" strokeWidth={2.4} />
+                  <Bell size={15} color="#E85D04" strokeWidth={2.4} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.waiterCardTitle}>Table Assistance</Text>
@@ -1527,8 +1555,8 @@ export default function OrderTrackerModal({
 
             <View style={styles.infoTableRow}>
               <Text style={styles.infoTableLabel}>Settlement Status:</Text>
-              <Text style={[styles.infoTableValue, { color: (isPaid || isOnline) ? '#16a34a' : '#ea580c', fontWeight: '700' }]}>
-                {(isPaid || isOnline) ? '✓ Settled & Auto-Confirmed' : '⏳ Awaiting Cashier Confirmation'}
+              <Text style={[styles.infoTableValue, { color: isPaid ? '#16a34a' : (isDirectUpi ? '#0284c7' : '#ea580c'), fontWeight: '700' }]}>
+                {isPaid ? '✓ Settled & Confirmed' : (isDirectUpi ? '⏳ Awaiting UPI Payment' : '⏳ Awaiting Cashier Confirmation')}
               </Text>
             </View>
 
@@ -1819,6 +1847,13 @@ export default function OrderTrackerModal({
               </Text>
             </View>
 
+            {discountAmt > 0 && (
+              <View style={styles.billRow}>
+                <Text style={[styles.billLabel, { color: '#15803d' }]}>Discount</Text>
+                <Text style={[styles.billValue, { color: '#15803d' }]}>-₹{discountAmt.toFixed(2)}</Text>
+              </View>
+            )}
+
             {hasGstBifurcation ? (
               <>
                 <View
@@ -1883,6 +1918,40 @@ export default function OrderTrackerModal({
               </View>
             )}
 
+            {(isHomeDeliv || deliveryFeeVal > 0) && (
+              <View style={styles.billRow}>
+                <Text style={styles.billLabel}>Delivery Fee</Text>
+                <Text style={[styles.billValue, deliveryFeeVal === 0 ? { color: '#15803d' } : null]}>
+                  {deliveryFeeVal > 0 ? `₹${deliveryFeeVal.toFixed(2)}` : 'FREE'}
+                </Text>
+              </View>
+            )}
+
+            {deliveryGstVal > 0 && (
+              <View style={styles.billRow}>
+                <Text style={styles.billLabel}>Delivery GST (5%)</Text>
+                <Text style={styles.billValue}>₹{deliveryGstVal.toFixed(2)}</Text>
+              </View>
+            )}
+
+            {platformFeeVal > 0 && (
+              <View style={styles.billRow}>
+                <Text style={styles.billLabel}>Platform Fee</Text>
+                <Text style={styles.billValue}>₹{platformFeeVal.toFixed(2)}</Text>
+              </View>
+            )}
+
+            {isHomeDeliv && deliveryAddressText ? (
+              <View style={{ marginTop: 6, padding: 8, borderRadius: 6, backgroundColor: '#eff6ff', borderWidth: 1, borderColor: '#bfdbfe' }}>
+                <Text style={{ fontSize: 11, fontWeight: '700', color: '#1e3a8a' }}>
+                  Delivery Address
+                </Text>
+                <Text style={{ fontSize: 11, color: '#1e40af', marginTop: 2 }}>
+                  {deliveryAddressText}
+                </Text>
+              </View>
+            ) : null}
+
             <View
               style={
                 styles.receiptDividerBold
@@ -1908,7 +1977,9 @@ export default function OrderTrackerModal({
                     styles.grandTotalTaxesNote
                   }
                 >
-                  (Net total is inclusive of all taxes)
+                  {hasGstBifurcation
+                    ? `(Includes CGST + SGST${deliveryGstVal > 0 ? ' + Delivery GST' : ''})`
+                    : '(Net total is inclusive of all taxes)'}
                 </Text>
               </View>
 
@@ -1986,7 +2057,7 @@ export default function OrderTrackerModal({
           >
             <CreditCard
               size={18}
-              color="#D33401"
+              color="#E85D04"
             />
           </View>
 
@@ -2006,14 +2077,14 @@ export default function OrderTrackerModal({
                 }
               >
                 {isOnline
-                  ? 'Online Payment (Direct / Cashfree)'
+                  ? `Online Payment (${String(curOrder.paymentMode || '').toUpperCase().includes('RAZORPAY') ? 'Razorpay' : isDirectUpi ? 'Direct UPI' : 'Cashfree'})`
                   : 'Cash Payment (At Counter / Self Pickup)'}
               </Text>
 
               <View
                 style={[
                   styles.paymentPill,
-                  (isPaid || isOnline)
+                  isPaid
                     ? styles.paymentPillPaid
                     : styles.paymentPillPending,
                 ]}
@@ -2021,14 +2092,14 @@ export default function OrderTrackerModal({
                 <Text
                   style={[
                     styles.paymentPillText,
-                    (isPaid || isOnline)
+                    isPaid
                       ? styles.paymentPillTextPaid
                       : styles.paymentPillTextPending,
                   ]}
                 >
-                  {(isPaid || isOnline)
+                  {isPaid
                     ? '✓ PAID & SETTLED'
-                    : 'PENDING CASHIER CONFIRMATION'}
+                    : (isDirectUpi ? '⏳ UPI PAYMENT PENDING' : 'PENDING CASHIER CONFIRMATION')}
                 </Text>
               </View>
             </View>
@@ -2041,11 +2112,13 @@ export default function OrderTrackerModal({
               Delivery Type: {diningType} • Mode: {curOrder.paymentMode || (isOnline ? 'ONLINE' : 'CASH')}
             </Text>
 
-            <View style={{ marginTop: 8, padding: 8, borderRadius: 6, backgroundColor: (isPaid || isOnline) ? '#f0fdf4' : '#fffbeb' }}>
-              <Text style={{ fontSize: 11, color: (isPaid || isOnline) ? '#166534' : '#92400e', fontWeight: '500', lineHeight: 15 }}>
-                {(isPaid || isOnline)
-                  ? '✓ This online order is settled and confirmed directly to kitchen for preparation.'
-                  : '⏳ Please pay at the counter first to get the orders.'}
+            <View style={{ marginTop: 8, padding: 8, borderRadius: 6, backgroundColor: isPaid ? '#f0fdf4' : (isDirectUpi ? '#eff6ff' : '#fffbeb') }}>
+              <Text style={{ fontSize: 11, color: isPaid ? '#166534' : (isDirectUpi ? '#1e40af' : '#92400e'), fontWeight: '500', lineHeight: 15 }}>
+                {isPaid
+                  ? '✓ This order is paid and confirmed directly to kitchen for preparation.'
+                  : (isDirectUpi
+                    ? '⏳ Please complete UPI payment so kitchen can begin preparation.'
+                    : '⏳ Please pay at the counter first to get the orders.')}
               </Text>
             </View>
 
@@ -2233,7 +2306,7 @@ export default function OrderTrackerModal({
             >
               <ActivityIndicator
                 size="large"
-                color="#D33401"
+                color="#E85D04"
               />
 
               <Text
@@ -2297,6 +2370,7 @@ export default function OrderTrackerModal({
                   label,
                   isOnline,
                   isPaid,
+                  isDirectUpi,
                 } =
                   getOrderStatusInfo(
                     ord,
@@ -2380,7 +2454,7 @@ export default function OrderTrackerModal({
                         >
                           <Tag
                             size={11}
-                            color="#D33401"
+                            color="#E85D04"
                           />
 
                           <Text
@@ -2468,16 +2542,16 @@ export default function OrderTrackerModal({
                         paddingHorizontal: 6,
                         paddingVertical: 2,
                         borderRadius: 4,
-                        backgroundColor: (isPaid || isOnline) ? '#f0fdf4' : '#fffbeb',
+                        backgroundColor: isPaid ? '#f0fdf4' : (isDirectUpi ? '#eff6ff' : '#fffbeb'),
                         borderWidth: 1,
-                        borderColor: (isPaid || isOnline) ? '#bbf7d0' : '#fde68a'
+                        borderColor: isPaid ? '#bbf7d0' : (isDirectUpi ? '#bfdbfe' : '#fde68a')
                       }}>
                         <Text style={{
                           fontSize: 10,
                           fontWeight: '700',
-                          color: (isPaid || isOnline) ? '#166534' : '#92400e'
+                          color: isPaid ? '#166534' : (isDirectUpi ? '#1e40af' : '#92400e')
                         }}>
-                          {(isPaid || isOnline) ? '✓ Online Paid' : '💵 Cash (Pending)'}
+                          {isPaid ? '✓ Paid' : (isDirectUpi ? '📱 UPI (Pending)' : '💵 Cash (Pending)')}
                         </Text>
                       </View>
 
@@ -2619,7 +2693,7 @@ export default function OrderTrackerModal({
 
                         <ChevronRight
                           size={14}
-                          color="#D33401"
+                          color="#E85D04"
                         />
                       </View>
                     </View>
@@ -2663,7 +2737,7 @@ export default function OrderTrackerModal({
                   styles.headerIconWrap
                 }
               >
-                <ChefHat size={18} color="#D33401" />
+                <ChefHat size={18} color="#E85D04" />
               </View>
 
               <View>
@@ -2845,7 +2919,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: '#FFF1EC',
+    backgroundColor: '#FFF4EC',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -2908,7 +2982,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 12,
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -2931,7 +3005,7 @@ const styles = StyleSheet.create({
   },
 
   filterTabActive: {
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
   },
 
   filterTabText: {
@@ -3035,7 +3109,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#FFF1EC',
+    backgroundColor: '#FFF4EC',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 8,
@@ -3044,7 +3118,7 @@ const styles = StyleSheet.create({
   tokenPillSmallText: {
     fontSize: 11,
     fontWeight: '800',
-    color: '#D33401',
+    color: '#E85D04',
   },
 
   cardStatusBadge: {
@@ -3090,7 +3164,7 @@ const styles = StyleSheet.create({
   },
 
   cardItemBullet: {
-    color: '#D33401',
+    color: '#E85D04',
     fontWeight: '900',
   },
 
@@ -3116,7 +3190,7 @@ const styles = StyleSheet.create({
   cardMoreItemsText: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#D33401',
+    color: '#E85D04',
     marginTop: 2,
   },
 
@@ -3150,7 +3224,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#FFF1EC',
+    backgroundColor: '#FFF4EC',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 10,
@@ -3159,7 +3233,7 @@ const styles = StyleSheet.create({
   cardActionBtnText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#D33401',
+    color: '#E85D04',
   },
 
   scrollBody: {
@@ -3192,7 +3266,7 @@ const styles = StyleSheet.create({
   backNavBtnText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#D33401',
+    color: '#E85D04',
   },
 
   refreshIconBtn: {
@@ -3247,7 +3321,7 @@ const styles = StyleSheet.create({
   tokenPillText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#D33401',
+    color: '#E85D04',
   },
 
   statusBadgePill: {
@@ -3486,7 +3560,7 @@ const styles = StyleSheet.create({
 
   qtyUnitBadge: {
     alignItems: 'center',
-    backgroundColor: '#FFF1EC',
+    backgroundColor: '#FFF4EC',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 6,
@@ -3496,13 +3570,13 @@ const styles = StyleSheet.create({
   qtyUnitBadgeNumber: {
     fontSize: 11,
     fontWeight: '900',
-    color: '#D33401',
+    color: '#E85D04',
   },
 
   qtyUnitBadgeName: {
     fontSize: 9,
     fontWeight: '700',
-    color: '#D33401',
+    color: '#E85D04',
     textTransform: 'capitalize',
   },
 
@@ -3575,7 +3649,7 @@ const styles = StyleSheet.create({
   grandTotalValue: {
     fontSize: 18,
     fontWeight: '900',
-    color: '#D33401',
+    color: '#E85D04',
   },
 
   paymentCard: {
@@ -3593,7 +3667,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: '#FFF1EC',
+    backgroundColor: '#FFF4EC',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -3692,7 +3766,7 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 12,
     borderRadius: 12,
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3701,7 +3775,7 @@ const styles = StyleSheet.create({
     width: '100%',
     paddingVertical: 12,
     borderRadius: 12,
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3713,7 +3787,7 @@ const styles = StyleSheet.create({
   },
 
   backToListBtn: {
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 10,

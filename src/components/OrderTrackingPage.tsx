@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import {
   ChefHat,
   CheckCircle2,
@@ -31,6 +32,7 @@ import {
   ExternalLink,
   Copy,
   ArrowLeft,
+  Bike,
   X,
   Send,
   Eye,
@@ -44,6 +46,7 @@ import * as api from '../services/api';
 import * as signalrService from '../services/signalr';
 import { OrderWhatsAppService } from '../services/whatsAppService';
 import { Order, OrderItem } from '../types';
+import { ENV } from '../config/env';
 
 export interface OrderTrackingPageProps {
   orderId: string | number;
@@ -100,11 +103,26 @@ function getStepperStage(orderStatus?: string | null, kitchenStatus?: string | n
     return -1;
   }
 
-  if (os === 'SETTLED' || os === 'COMPLETED' || os === 'SERVED' || ks === 'SERVED' || ks === 'COMPLETED') {
+  if (
+    os === 'SETTLED' ||
+    os === 'COMPLETED' ||
+    os === 'SERVED' ||
+    os === 'DELIVERED' ||
+    os === 'PICKEDUP' ||
+    os === 'PICKED_UP' ||
+    ks === 'SERVED' ||
+    ks === 'COMPLETED'
+  ) {
     return 4;
   }
 
-  if (os === 'READY' || ks === 'READY') {
+  if (
+    os === 'READY' ||
+    os === 'OUTFORDELIVERY' ||
+    os === 'OUT_FOR_DELIVERY' ||
+    os === 'DISPATCHED' ||
+    ks === 'READY'
+  ) {
     return 3;
   }
 
@@ -120,21 +138,41 @@ function getStepperStage(orderStatus?: string | null, kitchenStatus?: string | n
     return 2;
   }
 
-  if (os === 'CONFIRMED' || ks === 'CONFIRMED') {
+  if (os === 'CONFIRMED' || os === 'ACCEPTED' || ks === 'CONFIRMED') {
     return 1;
   }
 
   return 0;
 }
 
-// 5-Step timeline configuration
-const TIMELINE_STEPS = [
-  { id: 0, title: 'Placed', subtitle: 'Ticket Generated', icon: Clock },
-  { id: 1, title: 'Confirmed', subtitle: 'Kitchen Accepted', icon: CheckCircle2 },
-  { id: 2, title: 'In Kitchen', subtitle: 'Cooking', icon: Flame },
-  { id: 3, title: 'Food Ready', subtitle: 'Plated to Serve', icon: Sparkles },
-  { id: 4, title: 'Served', subtitle: 'Settled & Completed', icon: Check },
-];
+// 5-Step timeline tailored by order mode
+function getTimelineSteps(isHomeDelivery: boolean, isSelfPickup: boolean) {
+  if (isHomeDelivery) {
+    return [
+      { id: 0, title: 'Placed', subtitle: 'Order received', icon: Clock },
+      { id: 1, title: 'Confirmed', subtitle: 'Kitchen accepted', icon: CheckCircle2 },
+      { id: 2, title: 'Preparing', subtitle: 'Chef cooking', icon: Flame },
+      { id: 3, title: 'Ready / Dispatch', subtitle: 'Packed for delivery', icon: Bike },
+      { id: 4, title: 'Delivered', subtitle: 'Delivered to door', icon: Check },
+    ];
+  }
+  if (isSelfPickup) {
+    return [
+      { id: 0, title: 'Placed', subtitle: 'Order received', icon: Clock },
+      { id: 1, title: 'Confirmed', subtitle: 'Kitchen accepted', icon: CheckCircle2 },
+      { id: 2, title: 'Preparing', subtitle: 'Chef cooking', icon: Flame },
+      { id: 3, title: 'Ready', subtitle: 'Ready at counter', icon: ShoppingBag },
+      { id: 4, title: 'Picked Up', subtitle: 'Collected & completed', icon: Check },
+    ];
+  }
+  return [
+    { id: 0, title: 'Placed', subtitle: 'Ticket generated', icon: Clock },
+    { id: 1, title: 'Confirmed', subtitle: 'Kitchen accepted', icon: CheckCircle2 },
+    { id: 2, title: 'In Kitchen', subtitle: 'Cooking fresh', icon: Flame },
+    { id: 3, title: 'Food Ready', subtitle: 'Plated to serve', icon: Sparkles },
+    { id: 4, title: 'Served', subtitle: 'Settled & completed', icon: Check },
+  ];
+}
 
 // Rich Sample Demo Order for Instantaneous Review
 const DEMO_ORDER: Order = {
@@ -257,6 +295,8 @@ export default function OrderTrackingPage({
   });
 
   const [order, setOrder] = useState<Order | null>(isExplicitDemo ? DEMO_ORDER : initialOrder);
+  const orderRef = useRef<Order | null>(isExplicitDemo ? DEMO_ORDER : initialOrder);
+  orderRef.current = order;
   const [loading, setLoading] = useState<boolean>(!initialOrder && !isExplicitDemo);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -272,7 +312,7 @@ export default function OrderTrackingPage({
     setTimeout(() => setToastMsg(null), 3000);
   };
 
-  // Fetch Order Data
+  // Fetch Order Data (stable reference: never keyed on mutable `order` object)
   const loadOrder = useCallback(
     async (isManualRefresh = false) => {
       if (!cleanOrderId || isExplicitDemo) return;
@@ -280,13 +320,14 @@ export default function OrderTrackingPage({
       try {
         const data = await api.getOrder(cleanOrderId);
         if (data && (data.orderId || data.id)) {
+          orderRef.current = data;
           setOrder(data);
           setError(null);
-        } else if (!order) {
+        } else if (!orderRef.current) {
           setError('Order details could not be found. You can preview the sample professional bill below.');
         }
       } catch (err: any) {
-        if (!order) {
+        if (!orderRef.current) {
           setError('Unable to load order details. You can preview the sample professional bill below.');
         }
       } finally {
@@ -294,7 +335,7 @@ export default function OrderTrackingPage({
         if (isManualRefresh) setRefreshing(false);
       }
     },
-    [cleanOrderId, isExplicitDemo, order]
+    [cleanOrderId, isExplicitDemo]
   );
 
   useEffect(() => {
@@ -387,19 +428,95 @@ export default function OrderTrackingPage({
     ? activeOrderData.orderItems
     : [];
 
-  const isDineIn = Boolean(
-    activeOrderData.tableName ||
-    activeOrderData.tableId ||
-    (activeOrderData.deliveryType && activeOrderData.deliveryType.toLowerCase().includes('dine'))
+  const deliveryTypeLower = String(activeOrderData.deliveryType || '').toLowerCase();
+  const tableNameStr = String(activeOrderData.tableName || '').trim();
+  const tableNameLower = tableNameStr.toLowerCase();
+  const orderTypeIdNum = Number(activeOrderData.orderTypeId || 0);
+
+  const isExplicitSelfPickup =
+    orderTypeIdNum === 2 ||
+    deliveryTypeLower.includes('pickup') ||
+    deliveryTypeLower.includes('takeaway') ||
+    tableNameLower === 'self pickup' ||
+    tableNameLower === 'takeaway';
+
+  const isHomeDelivery = Boolean(
+    !isExplicitSelfPickup &&
+      (activeOrderData.isHomeDelivery ||
+        orderTypeIdNum === 3 ||
+        deliveryTypeLower.includes('delivery') ||
+        Boolean(activeOrderData.deliveryAddress) ||
+        tableNameLower === 'home delivery')
   );
 
+  const isSelfPickup = Boolean(isExplicitSelfPickup && !isHomeDelivery);
+
+  const isDineIn = Boolean(
+    !isHomeDelivery &&
+      !isSelfPickup &&
+      (Boolean(activeOrderData.tableId) ||
+        orderTypeIdNum === 1 ||
+        orderTypeIdNum === 4 ||
+        deliveryTypeLower.includes('dine') ||
+        (Boolean(tableNameStr) &&
+          !tableNameLower.includes('pickup') &&
+          !tableNameLower.includes('takeaway') &&
+          !tableNameLower.includes('delivery')))
+  );
+  const rawGst = activeOrderData.gstNumber;
+  const cleanGst = typeof rawGst === 'string' && rawGst.trim().length > 0 ? rawGst.trim() : null;
+  const deliveryAddress = String(
+    activeOrderData.deliveryAddress || activeOrderData.DeliveryAddress || ''
+  ).trim();
+  const deliveryHouseFlatFloor = String(
+    activeOrderData.deliveryHouseFlatFloor || activeOrderData.DeliveryHouseFlatFloor || ''
+  ).trim();
+  const deliveryLandmark = String(
+    activeOrderData.deliveryLandmark || activeOrderData.DeliveryLandmark || ''
+  ).trim();
+  const restaurantContactPhone = String(
+    activeOrderData.contactPhone ||
+      activeOrderData.contactNumber ||
+      activeOrderData.ContactPhone ||
+      ''
+  ).trim();
+  const restaurantDisplayName =
+    String(activeOrderData.restaurantName || '').trim() || 'Restaurant';
+
   const subTotal = Number(activeOrderData.itemTotal || activeOrderData.subTotal || activeOrderData.orderAmount || 0);
-  const cgst = Number(activeOrderData.cgstAmount || activeOrderData.cgst || 0);
-  const sgst = Number(activeOrderData.sgstAmount || activeOrderData.sgst || 0);
-  const tax = Number(activeOrderData.taxAmount || (cgst + sgst));
+  const cgst = cleanGst ? Number(activeOrderData.cgstAmount || activeOrderData.cgst || 0) : 0;
+  const sgst = cleanGst ? Number(activeOrderData.sgstAmount || activeOrderData.sgst || 0) : 0;
+  const deliveryFee = isHomeDelivery ? Number(activeOrderData.deliveryFee || 0) : 0;
+  const rawDeliveryGst = isHomeDelivery ? Number(activeOrderData.deliveryGstAmount || 0) : 0;
+  const deliveryGstAmount = cleanGst ? rawDeliveryGst : 0;
+  const deliveryIgstAmount = isHomeDelivery && cleanGst ? Number(activeOrderData.deliveryIgstAmount || 0) : 0;
+  const rawDelCgst = isHomeDelivery && cleanGst ? Number(activeOrderData.deliveryCgstAmount || 0) : 0;
+  const rawDelSgst = isHomeDelivery && cleanGst ? Number(activeOrderData.deliverySgstAmount || 0) : 0;
+  const deliveryCgstAmount =
+    isHomeDelivery && deliveryIgstAmount === 0 && rawDelCgst === 0 && rawDelSgst === 0 && deliveryGstAmount > 0
+      ? Number((deliveryGstAmount / 2).toFixed(2))
+      : rawDelCgst;
+  const deliverySgstAmount =
+    isHomeDelivery && deliveryIgstAmount === 0 && rawDelCgst === 0 && rawDelSgst === 0 && deliveryGstAmount > 0
+      ? Number((deliveryGstAmount - deliveryCgstAmount).toFixed(2))
+      : rawDelSgst;
+  const deliveryGstPercentage = isHomeDelivery && cleanGst
+    ? Number(activeOrderData.deliveryGstPercentage || (deliveryGstAmount > 0 ? 18 : 0))
+    : 0;
+  const tax = cleanGst ? Number(activeOrderData.taxAmount || (cgst + sgst)) : 0;
   const discount = Number(activeOrderData.discountAmount || 0);
-  const grandTotal = Number(activeOrderData.totalAmount || subTotal + tax - discount);
-  const isPaid = activeOrderData.isSettled || String(activeOrderData.paymentStatus || '').toUpperCase() === 'PAID';
+  const rawInvoiceTotal = Math.max(
+    0,
+    Number((subTotal - discount + tax + deliveryFee + deliveryGstAmount).toFixed(2))
+  );
+  const roundedInvoiceTotal = Math.floor(rawInvoiceTotal + 0.5 + 1e-9);
+  const apiInvoiceTotal = Number(activeOrderData.totalAmount || 0);
+  const grandTotal = apiInvoiceTotal > 0 ? Number(apiInvoiceTotal.toFixed(2)) : roundedInvoiceTotal;
+  const roundOff = Number((grandTotal - rawInvoiceTotal).toFixed(2));
+  const roundOffDisplay =
+    roundOff > 0 ? `+₹${roundOff.toFixed(2)}` : roundOff < 0 ? `-₹${Math.abs(roundOff).toFixed(2)}` : '₹0.00';
+  const isPaid = String(activeOrderData.paymentStatus || '').toUpperCase() === 'PAID' ||
+    (Boolean(activeOrderData.isSettled) && String(activeOrderData.paymentMode || '').toUpperCase() !== 'DIRECT_UPI');
 
   // Payment Mode Resolution: accurately extract paymentMode from the API response
   const paymentMode = (
@@ -412,12 +529,18 @@ export default function OrderTrackingPage({
     ''
   ).toString().trim();
 
-  // Statutory Tax & GST Bifurcation Rule:
-  // If GST number is not present or cgst or sgst is 0 then do NOT do any bifurcation,
-  // do not mention any GST, and explicitly mention net total is inclusive of all taxes.
-  const rawGst = activeOrderData.gstNumber;
-  const cleanGst = typeof rawGst === 'string' && rawGst.trim().length > 0 ? rawGst.trim() : null;
-  const hasGstBifurcation = Boolean(cleanGst && cgst > 0 && sgst > 0);
+  // Every bill / invoice is issued strictly by the respective restaurant.
+  // GST Tax Invoice applies only when that restaurant has a registered GSTNumber.
+  const hasFoodGst = Boolean(cleanGst && (cgst > 0 || sgst > 0));
+  const hasGstBifurcation = Boolean(
+    hasFoodGst || (Boolean(cleanGst) && isHomeDelivery && deliveryGstAmount > 0)
+  );
+  const foodInvoiceNumber =
+    activeOrderData.foodInvoiceNumber ||
+    activeOrderData.invoiceNumber ||
+    `INV-${cleanOrderId || '1048'}`;
+  const foodCgstPct = Number(activeOrderData.cgstPercentage ?? (hasFoodGst ? 2.5 : 0));
+  const foodSgstPct = Number(activeOrderData.sgstPercentage ?? (hasFoodGst ? 2.5 : 0));
 
   const orderTimeFormatted = activeOrderData.createdDateUtc || activeOrderData.createdAt
     ? new Date(activeOrderData.createdDateUtc || activeOrderData.createdAt!).toLocaleString('en-IN', {
@@ -436,6 +559,7 @@ export default function OrderTrackingPage({
 
   const currentStage = getStepperStage(activeOrderData.orderStatus, activeOrderData.kitchenStatus);
   const isCancelled = currentStage === -1;
+  const timelineSteps = getTimelineSteps(isHomeDelivery, isSelfPickup);
 
   // Handlers
   const handleCopyLink = async () => {
@@ -476,8 +600,21 @@ export default function OrderTrackingPage({
         restaurantName: activeOrderData.restaurantName || 'Menza Restaurant',
         orderId: cleanOrderId || '1048',
         customerName: activeOrderData.customerName,
-        tableName: activeOrderData.tableName,
-        orderType: activeOrderData.deliveryType || (isDineIn ? 'Dine-In' : 'Takeaway'),
+        tableName: isDineIn ? activeOrderData.tableName : undefined,
+        orderType: isHomeDelivery
+          ? 'Home Delivery'
+          : isSelfPickup
+          ? 'Self Pickup'
+          : activeOrderData.deliveryType || (isDineIn ? 'Dine-In' : 'Takeaway'),
+        isHomeDelivery,
+        deliveryAddress: deliveryAddress || undefined,
+        deliveryFee,
+        deliveryGstAmount,
+        deliveryCgstAmount,
+        deliverySgstAmount,
+        deliveryIgstAmount,
+        deliveryGstPercentage,
+        fssaiNumber: (activeOrderData as any).fssaiNumber || undefined,
         items: itemsList.map((it: any) => ({
           itemName: it.itemName || it.name,
           quantity: Number(it.quantity || 1),
@@ -486,13 +623,18 @@ export default function OrderTrackingPage({
         subTotal,
         cgst,
         sgst,
+        cgstPercentage: foodCgstPct,
+        sgstPercentage: foodSgstPct,
         taxAmount: tax,
         discountAmount: discount,
         grandTotal,
         paymentMode: paymentMode || activeOrderData.paymentMode || (isPaid ? 'CASH' : 'Pending'),
         paymentStatus: activeOrderData.paymentStatus || (isPaid ? 'PAID' : 'Pending'),
         billUrl,
-        gstNumber: hasGstBifurcation ? cleanGst : undefined,
+        gstNumber: cleanGst || undefined,
+        isEcoSection95: false,
+        invoiceNumber: activeOrderData.invoiceNumber || foodInvoiceNumber,
+        foodInvoiceNumber,
       },
       activeOrderData
     );
@@ -522,12 +664,12 @@ export default function OrderTrackingPage({
   // Loading Screen
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-100 flex flex-col items-center justify-center p-6 font-sans">
-        <div className="bg-white p-8 rounded-xl border-2 border-slate-300 shadow-md text-center max-w-sm w-full space-y-4">
-          <div className="w-12 h-12 border-3 border-slate-200 border-t-slate-800 rounded-full animate-spin mx-auto" />
+      <div className="min-h-screen bg-[#FAF7F2] flex flex-col items-center justify-center p-6 font-sans">
+        <div className="bg-white p-8 rounded-3xl border border-[#EAE5DC] shadow-sm text-center max-w-sm w-full space-y-4">
+          <div className="w-11 h-11 border-3 border-[#F2EEE8] border-t-[#E85D04] rounded-full animate-spin mx-auto" />
           <div>
-            <h3 className="font-bold text-slate-800 text-sm">Generating Official Invoice</h3>
-            <p className="text-xs text-slate-500 mt-1">Invoice Order #{cleanOrderId}</p>
+            <h3 className="font-black text-[#18181B] text-sm">Loading Live Order Status</h3>
+            <p className="text-xs text-[#747878] mt-1">Order #{cleanOrderId}</p>
           </div>
         </div>
       </div>
@@ -537,32 +679,43 @@ export default function OrderTrackingPage({
   // Error / Not Found Screen
   if (error && !order) {
     return (
-      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4 font-sans">
-        <div className="max-w-md w-full bg-white rounded-xl border-2 border-slate-300 p-8 text-center shadow-lg">
-          <div className="w-14 h-14 bg-red-50 text-red-700 rounded-xl flex items-center justify-center mx-auto mb-4 border border-red-200">
+      <div className="min-h-screen bg-[#FAF7F2] flex items-center justify-center p-4 font-sans">
+        <div className="max-w-md w-full bg-white rounded-3xl border border-[#EAE5DC] p-8 text-center shadow-sm">
+          <div className="w-14 h-14 bg-red-50 text-red-700 rounded-2xl flex items-center justify-center mx-auto mb-4 border border-red-200">
             <AlertCircle className="w-7 h-7" />
           </div>
-          <h2 className="text-lg font-bold text-slate-900 mb-1">Invoice Record Not Found</h2>
-          <p className="text-xs text-slate-600 mb-6 leading-relaxed">
-            Unable to retrieve billing record for Order #{cleanOrderId}. You can preview our sample tax invoice below.
+          <h2 className="text-lg font-black text-[#18181B] mb-1">Order Record Not Found</h2>
+          <p className="text-xs text-[#747878] mb-6 leading-relaxed">
+            Unable to retrieve details for Order #{cleanOrderId}. Please verify your order ID or try again.
           </p>
           <div className="flex flex-col gap-2.5">
-            <button
-              onClick={() => {
-                setOrder(DEMO_ORDER);
-                setError(null);
-                showToast('Displaying sample GST tax invoice');
-              }}
-              className="w-full py-3 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-lg transition text-xs cursor-pointer flex items-center justify-center gap-2"
-            >
-              <Eye className="w-4 h-4 text-emerald-400" /> View Sample Professional Bill
-            </button>
+            {(import.meta.env.DEV ||
+              (typeof window !== 'undefined' &&
+                new URLSearchParams(window.location.search).get('demo') === '1')) && (
+              <button
+                onClick={() => {
+                  setOrder(DEMO_ORDER);
+                  setError(null);
+                  showToast('Displaying sample GST tax invoice');
+                }}
+                className="w-full py-3 bg-[#18181B] hover:bg-zinc-800 text-white font-extrabold rounded-xl transition text-xs cursor-pointer flex items-center justify-center gap-2"
+              >
+                <Eye className="w-4 h-4 text-emerald-400" /> View Sample Order &amp; Bill
+              </button>
+            )}
             <button
               onClick={() => loadOrder(true)}
-              className="w-full py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg transition text-xs cursor-pointer flex items-center justify-center gap-2 border border-slate-300"
+              className="w-full py-3 bg-[#E85D04] hover:bg-[#D94E04] text-white font-extrabold rounded-xl transition text-xs cursor-pointer flex items-center justify-center gap-2"
             >
               <RefreshCw className="w-4 h-4" /> Retry Query
             </button>
+            <Link
+              to="/orders"
+              className="w-full py-2.5 border border-[#EAE5DC] text-[#52525B] hover:bg-[#FAF7F2] font-bold rounded-xl transition text-xs inline-flex items-center justify-center gap-1.5 no-underline"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to My Orders</span>
+            </Link>
           </div>
         </div>
       </div>
@@ -570,7 +723,11 @@ export default function OrderTrackingPage({
   }
 
   return (
-    <div className="min-h-screen bg-slate-100/90 text-slate-900 pb-24 sm:pb-16 font-sans antialiased">
+    <div
+      className={`min-h-screen bg-[#FAF7F2] text-[#18181B] ${
+        activeTab === 'receipt' ? 'pb-44 md:pb-16' : 'pb-28 md:pb-16'
+      } font-sans antialiased`}
+    >
       
       {/* 0. Print Stylesheet for High-Definition Physical & PDF Printing */}
       <style>{`
@@ -609,110 +766,123 @@ export default function OrderTrackingPage({
         </div>
       )}
 
-      {/* 1. Professional App Header */}
-      <header className="sticky top-0 z-30 bg-white border-b border-slate-300 px-4 sm:px-6 py-3 no-print shadow-xs">
-        <div className="max-w-3xl mx-auto flex items-center justify-between gap-4">
-          
+      {/* 1. Clean Top Order Header & Live Track / Bill Switcher */}
+      <div
+        className={`${
+          activeTab === 'tracker' ? 'max-w-6xl' : 'max-w-3xl'
+        } mx-auto px-3.5 sm:px-6 pt-4 sm:pt-6 no-print space-y-3 transition-all`}
+      >
+        <div className="bg-white border border-[#EAE4DC] rounded-3xl px-4 sm:px-5 py-3.5 shadow-[0_6px_22px_-14px_rgba(24,24,27,0.08)] flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            {onExploreMenu && (
-              <button
-                onClick={() => onExploreMenu(Number(activeOrderData.restaurantId), Number(activeOrderData.tableId || 0))}
-                className="p-1.5 -ml-1 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md transition cursor-pointer shrink-0"
-                title="Back to Menu"
-              >
-                <ArrowLeft className="w-5 h-5" />
-              </button>
-            )}
-
-            <div className="w-9 h-9 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold shrink-0">
-              <Building2 className="w-5 h-5" />
-            </div>
+            <Link
+              to="/orders"
+              className="w-10 h-10 rounded-full border border-[#EAE4DC] bg-white hover:border-[#E85D04] hover:text-[#E85D04] text-[#18181B] flex items-center justify-center transition shrink-0 no-underline shadow-2xs"
+              title="Back to My Orders"
+              aria-label="Back to My Orders"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </Link>
 
             <div className="min-w-0">
-              <h1 className="font-bold text-sm sm:text-base text-slate-900 truncate">
-                {activeOrderData.restaurantName || 'Menza Restaurant'}
+              <h1 className="font-display font-black text-base sm:text-lg text-[#18181B] truncate leading-tight">
+                {activeOrderData.restaurantName || 'Order Details'}
               </h1>
-              <p className="text-xs text-slate-500 font-medium truncate flex items-center gap-2 mt-0.5">
-                <span>Tax Invoice #INV-{cleanOrderId || '1048'}</span>
-                <span>•</span>
-                <span className="font-semibold text-slate-700">{activeOrderData.tableName || (isDineIn ? 'Dine-In' : 'Takeaway')}</span>
+              <p className="text-xs text-[#71717A] font-medium truncate flex items-center gap-1.5 mt-0.5">
+                <span className="font-semibold text-[#52525B]">Order #{cleanOrderId || '1048'}</span>
+                <span>·</span>
+                <span className="font-semibold text-[#18181B]">
+                  {isHomeDelivery
+                    ? 'Home Delivery'
+                    : isSelfPickup
+                    ? 'Self Pickup'
+                    : activeOrderData.tableName || 'Dine-In'}
+                </span>
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <div
-              className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold border ${
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <span
+              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
                 signalRConnected
-                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                  : 'bg-slate-50 text-slate-700 border-slate-300'
+                  ? 'bg-[#EFF7F2] text-[#2F4B37] border-[#DCECE2]'
+                  : 'bg-[#FAF7F2] text-[#71717A] border-[#EAE4DC]'
               }`}
             >
-              <span className={`w-2 h-2 rounded-full ${signalRConnected ? 'bg-emerald-600' : 'bg-slate-400'}`} />
-              <span>{signalRConnected ? 'Live Connection' : 'Offline'}</span>
-            </div>
+              <span className={`w-1.5 h-1.5 rounded-full ${signalRConnected ? 'bg-[#16A34A]' : 'bg-stone-400'}`} />
+              <span>{signalRConnected ? 'Live' : 'Offline'}</span>
+            </span>
 
             <button
+              type="button"
               onClick={() => loadOrder(true)}
               disabled={refreshing}
-              className="p-2 border border-slate-300 rounded-lg hover:bg-slate-50 text-slate-700 transition cursor-pointer"
-              title="Refresh Invoice"
+              className="w-9 h-9 border border-[#EAE4DC] bg-white rounded-full hover:border-[#E85D04] text-[#18181B] flex items-center justify-center transition cursor-pointer shadow-2xs"
+              title="Refresh Status"
+              aria-label="Refresh Order Status"
             >
-              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin text-slate-900' : ''}`} />
+              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin text-[#E85D04]' : ''}`} />
             </button>
 
             <button
+              type="button"
               onClick={handleNativeShare}
-              className="p-2 border border-slate-300 rounded-lg hover:bg-slate-50 text-slate-700 transition cursor-pointer"
-              title="Share Invoice Link"
+              className="w-9 h-9 border border-[#EAE4DC] bg-white rounded-full hover:border-[#E85D04] text-[#18181B] flex items-center justify-center transition cursor-pointer shadow-2xs"
+              title="Share Order Link"
+              aria-label="Share Order Link"
             >
               <Share2 className="w-4 h-4" />
             </button>
           </div>
         </div>
-      </header>
 
-      {/* 2. Structured Tab Switcher (Uses IndianRupee & ReceiptText - ZERO Dollar Icon) */}
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-5 no-print tab-switcher">
-        <div className="flex border-b-2 border-slate-300 bg-white rounded-t-xl overflow-hidden shadow-xs">
-          <button
-            onClick={() => setActiveTab('receipt')}
-            className={`flex-1 py-3 px-4 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer border-r border-slate-200 ${
-              activeTab === 'receipt'
-                ? 'bg-slate-900 text-white'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-            }`}
-          >
-            <IndianRupee className="w-4 h-4 text-emerald-400" />
-            <span>{hasGstBifurcation ? 'Tax Invoice & Bill' : 'Retail Bill & Receipt'}</span>
-            <span className={`text-[11px] px-2 py-0.5 rounded font-bold tabular-nums ${
-              activeTab === 'receipt' ? 'bg-slate-700 text-amber-300' : 'bg-slate-100 text-slate-700'
-            }`}>
+        {/* Clean Responsive Track / Bill Switcher + Order Amount Capsule */}
+        <div className="flex flex-wrap items-center justify-between gap-3 tab-switcher">
+          <div className="flex-1 sm:flex-initial grid grid-cols-2 sm:inline-flex p-1 bg-white rounded-2xl border border-[#EAE4DC] shadow-2xs gap-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('tracker')}
+              className={`py-2 px-4 rounded-xl text-xs sm:text-[13px] font-extrabold inline-flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                activeTab === 'tracker'
+                  ? 'bg-[#18181B] text-white shadow-xs'
+                  : 'text-[#52525B] hover:text-[#18181B]'
+              }`}
+            >
+              <Flame className={`w-4 h-4 shrink-0 ${activeTab === 'tracker' ? 'text-[#FF6B3D]' : 'text-[#E85D04]'}`} />
+              <span className="truncate">Live Track</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('receipt')}
+              className={`py-2 px-4 rounded-xl text-xs sm:text-[13px] font-extrabold inline-flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                activeTab === 'receipt'
+                  ? 'bg-[#18181B] text-white shadow-xs'
+                  : 'text-[#52525B] hover:text-[#18181B]'
+              }`}
+            >
+              <ReceiptText className={`w-4 h-4 shrink-0 ${activeTab === 'receipt' ? 'text-emerald-400' : 'text-[#3E5845]'}`} />
+              <span className="truncate">{hasGstBifurcation ? 'Tax Invoice' : 'Bill'}</span>
+            </button>
+          </div>
+
+          <div className="inline-flex items-center gap-2 bg-white border border-[#EAE4DC] rounded-2xl px-3.5 py-1.5 shadow-2xs ml-auto sm:ml-0">
+            <span className="hidden sm:inline text-xs font-semibold text-[#71717A]">
+              Order Amount
+            </span>
+            <span className="px-2.5 py-0.5 rounded-xl bg-[#EFF7F2] border border-[#DCECE2] text-xs sm:text-sm font-black text-[#15803D] tabular-nums">
               ₹{grandTotal.toFixed(2)}
             </span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('tracker')}
-            className={`flex-1 py-3 px-4 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
-              activeTab === 'tracker'
-                ? 'bg-slate-900 text-white'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-            }`}
-          >
-            <Flame className="w-4 h-4" />
-            <span>Kitchen & Order Status</span>
-            <span className={`text-[10px] px-1.5 py-0.2 rounded font-bold uppercase tracking-wider ${
-              activeTab === 'tracker' ? 'bg-slate-700 text-amber-300' : 'bg-slate-100 text-slate-700'
-            }`}>
-              {TIMELINE_STEPS[Math.max(0, currentStage)]?.title || 'Active'}
-            </span>
-          </button>
+          </div>
         </div>
       </div>
 
       {/* 3. Main Content Container */}
-      <main className="max-w-3xl mx-auto px-4 sm:px-6 pt-5 space-y-5">
+      <main
+        className={`${
+          activeTab === 'tracker' ? 'max-w-6xl' : 'max-w-3xl'
+        } mx-auto px-3.5 sm:px-6 pt-4 sm:pt-5 space-y-5 transition-all`}
+      >
 
         {/* ========================================================================= */}
         {/* VIEW 1: FORMAL PROFESSIONAL TAX INVOICE (Proper Borderline Accounting UI) */}
@@ -727,7 +897,7 @@ export default function OrderTrackingPage({
                 <span>
                   {hasGstBifurcation
                     ? 'GST Tax Invoice (Section 31 CGST Act • Rule 46)'
-                    : 'Retail Bill / Receipt (Net total is inclusive of all taxes)'}
+                    : 'Retail Bill / Supply Receipt (Non-GST Registered)'}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -755,14 +925,16 @@ export default function OrderTrackingPage({
               
               {/* Statutory Header Title Strip */}
               <div className="bg-slate-900 text-white px-4 py-2 rounded-t-md flex items-center justify-between text-[11px] font-bold uppercase tracking-wider -mx-6 sm:-mx-9 -mt-6 sm:-mt-9 mb-4">
-                <span>{hasGstBifurcation ? 'Tax Invoice / Retail Bill' : 'Retail Bill / Cash Receipt'}</span>
+                <span>
+                  {hasGstBifurcation ? 'Tax Invoice' : 'Retail Bill / Cash Receipt'}
+                </span>
                 <span>Original for Recipient</span>
               </div>
 
               {/* Establishment Details Block */}
               <div className="text-center space-y-1 border-b-2 border-slate-800 pb-4">
                 <h2 className="text-xl sm:text-2xl font-black uppercase tracking-tight text-slate-900">
-                  {activeOrderData.restaurantName || 'Menza Restaurant'}
+                  {activeOrderData.restaurantName || 'Restaurant'}
                 </h2>
                 
                 {(activeOrderData.address || activeOrderData.city) && (
@@ -772,14 +944,14 @@ export default function OrderTrackingPage({
                 )}
 
                 <div className="flex items-center justify-center gap-4 text-xs text-slate-700 pt-1 flex-wrap font-medium">
-                  {hasGstBifurcation && cleanGst ? (
+                  {cleanGst ? (
                     <span>GSTIN: <strong className="text-slate-900 font-bold">{cleanGst}</strong></span>
                   ) : null}
                   {(activeOrderData.fssaiNumber || activeOrderData.fssaiLicenseNumber || activeOrderData.fssaiLicNo || activeOrderData.fssai) ? (
                     <span>FSSAI Lic No: <strong className="text-slate-900 font-bold">{activeOrderData.fssaiNumber || activeOrderData.fssaiLicenseNumber || activeOrderData.fssaiLicNo || activeOrderData.fssai}</strong></span>
                   ) : null}
-                  {activeOrderData.stateCode ? (
-                    <span>State Code: <strong className="text-slate-900">{activeOrderData.stateCode}</strong></span>
+                  {(activeOrderData.placeOfSupplyStateCode || activeOrderData.stateCode) ? (
+                    <span>State Code: <strong className="text-slate-900">{activeOrderData.placeOfSupplyStateCode || activeOrderData.stateCode}</strong></span>
                   ) : null}
                   {activeOrderData.contactPhone ? (
                     <span>Phone: <strong className="text-slate-900">{activeOrderData.contactPhone}</strong></span>
@@ -796,9 +968,13 @@ export default function OrderTrackingPage({
                     <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 pb-1 mb-1">
                       Invoice Particulars
                     </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 font-medium shrink-0">Billed By:</span>
+                      <strong className="text-slate-900 font-bold text-right">{restaurantDisplayName}</strong>
+                    </div>
                     <div className="flex justify-between">
                       <span className="text-slate-500 font-medium">Invoice Number:</span>
-                      <strong className="text-slate-900 font-bold">INV-{cleanOrderId || '1048'}</strong>
+                      <strong className="text-slate-900 font-bold">{foodInvoiceNumber}</strong>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-500 font-medium">Date & Time of Supply:</span>
@@ -810,7 +986,9 @@ export default function OrderTrackingPage({
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-500 font-medium">Place of Supply:</span>
-                      <span className="text-slate-800">Bengaluru, Karnataka (29)</span>
+                      <span className="text-slate-800">
+                        {activeOrderData.placeOfSupplyStateCode || activeOrderData.stateCode || activeOrderData.restaurantAddress || 'As per Restaurant State'}
+                      </span>
                     </div>
                   </div>
 
@@ -826,13 +1004,30 @@ export default function OrderTrackingPage({
                     <div className="flex justify-between">
                       <span className="text-slate-500 font-medium">Customer Mobile:</span>
                       <span className="text-slate-800">
-                        {activeOrderData.customerPhone || activeOrderData.mobileNumber || '+91 98765 43210'}
+                        {activeOrderData.customerPhone ||
+                          activeOrderData.mobileNumber ||
+                          activeOrderData.maskedMobileNumber ||
+                          'N/A'}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-500 font-medium">Table / Service Mode:</span>
-                      <strong className="text-slate-900">{activeOrderData.tableName || (isDineIn ? 'Dine-In Table' : 'Takeaway')}</strong>
+                      <span className="text-slate-500 font-medium">
+                        {isDineIn ? 'Table / Service Mode:' : 'Service Mode:'}
+                      </span>
+                      <strong className="text-slate-900">
+                        {isHomeDelivery
+                          ? 'Home Delivery'
+                          : isSelfPickup
+                          ? 'Self Pickup'
+                          : activeOrderData.tableName || 'Dine-In Table'}
+                      </strong>
                     </div>
+                    {isHomeDelivery && deliveryAddress && (
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500 font-medium shrink-0">Delivery Address:</span>
+                        <span className="text-slate-800 text-right">{deliveryAddress}</span>
+                      </div>
+                    )}
                     <div className="flex justify-between">
                       <span className="text-slate-500 font-medium">Payment Settlement:</span>
                       <span className={`font-bold px-1.5 py-0.2 rounded text-[11px] ${
@@ -914,39 +1109,52 @@ export default function OrderTrackingPage({
                     </strong>
                   </div>
 
-                  {/* GST Tax Breakup Mini Box OR Inclusive of all taxes Notice */}
+                  {/* GST Tax Breakup Mini Box OR Non-GST Supply Notice */}
                   {hasGstBifurcation ? (
-                    <div className="pt-2 border-t border-slate-200 text-[11px] space-y-1">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                        GST Breakup Summary (SAC 996331 - 5% GST):
-                      </div>
-                      <div className="grid grid-cols-3 gap-1 bg-white p-2 rounded border border-slate-200 text-center font-medium">
-                        <div>
-                          <span className="text-[10px] text-slate-400 block">Taxable Val</span>
-                          <strong>₹{(subTotal - discount).toFixed(2)}</strong>
+                    <div className="pt-2 border-t border-slate-200 text-[11px] space-y-2">
+                      {hasFoodGst && (
+                        <>
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            GST Breakup Summary (SAC 996331 - {foodCgstPct + foodSgstPct}% GST):
+                          </div>
+                          <div className="grid grid-cols-3 gap-1 bg-white p-2 rounded border border-slate-200 text-center font-medium">
+                            <div>
+                              <span className="text-[10px] text-slate-400 block">Taxable Val</span>
+                              <strong>₹{(subTotal - discount).toFixed(2)}</strong>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-slate-400 block">CGST ({foodCgstPct}%)</span>
+                              <strong>₹{cgst.toFixed(2)}</strong>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-slate-400 block">SGST ({foodSgstPct}%)</span>
+                              <strong>₹{sgst.toFixed(2)}</strong>
+                            </div>
+                          </div>
+                        </>
+                      )}
+                      {deliveryFee > 0 && deliveryGstAmount > 0 && (
+                        <div className="text-[10px] font-semibold text-slate-600">
+                          Self-Delivery GST (SAC 996812 @ {deliveryGstPercentage}%): ₹{deliveryGstAmount.toFixed(2)}
                         </div>
-                        <div>
-                          <span className="text-[10px] text-slate-400 block">CGST (2.5%)</span>
-                          <strong>₹{cgst.toFixed(2)}</strong>
-                        </div>
-                        <div>
-                          <span className="text-[10px] text-slate-400 block">SGST (2.5%)</span>
-                          <strong>₹{sgst.toFixed(2)}</strong>
-                        </div>
-                      </div>
+                      )}
                     </div>
                   ) : (
                     <div className="pt-2 border-t border-slate-200">
                       <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-2.5 rounded-lg text-xs font-semibold flex items-center gap-2">
                         <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <span>Net total is inclusive of all taxes.</span>
+                        <span>Restaurant is not GST-registered — No GST charged.</span>
                       </div>
                     </div>
                   )}
                   
                   <div className="pt-2 border-t border-slate-200 text-[11px] space-y-0.5 text-slate-500">
                     <p>• Goods & food items once sold/served cannot be exchanged or returned.</p>
-                    <p>• Subject to local municipal and Bengaluru jurisdiction.</p>
+                    <p>
+                      • Subject to{' '}
+                      {activeOrderData.city ? `${activeOrderData.city} local ` : 'local municipal '}
+                      jurisdiction.
+                    </p>
                     <p className="font-medium text-slate-600">
                       {hasGstBifurcation
                         ? 'This is a certified computer-generated tax invoice under CGST Act, 2017.'
@@ -955,7 +1163,7 @@ export default function OrderTrackingPage({
                   </div>
                 </div>
 
-                {/* Right Side: Calculation Column */}
+                {/* Right Side: Calculation Column (Food Supply Invoice) */}
                 <div className="sm:col-span-6 space-y-1.5 text-xs text-slate-700 border-2 border-slate-300 p-3.5 rounded-lg bg-white">
                   <div className="flex justify-between py-0.5">
                     <span className="font-medium">Total Item Subtotal:</span>
@@ -969,7 +1177,7 @@ export default function OrderTrackingPage({
                     </div>
                   )}
 
-                  {hasGstBifurcation ? (
+                  {hasFoodGst ? (
                     <>
                       <div className="flex justify-between py-0.5 border-t border-slate-100">
                         <span className="font-medium">Net Taxable Value:</span>
@@ -977,28 +1185,56 @@ export default function OrderTrackingPage({
                       </div>
 
                       <div className="flex justify-between py-0.5">
-                        <span className="font-medium">CGST @ {activeOrderData.cgstPercentage ? `${activeOrderData.cgstPercentage}%` : '2.5%'}:</span>
+                        <span className="font-medium">Food CGST @ {foodCgstPct}%:</span>
                         <strong className="text-slate-900 tabular-nums font-bold">₹{cgst.toFixed(2)}</strong>
                       </div>
 
                       <div className="flex justify-between py-0.5">
-                        <span className="font-medium">SGST @ {activeOrderData.sgstPercentage ? `${activeOrderData.sgstPercentage}%` : '2.5%'}:</span>
+                        <span className="font-medium">Food SGST @ {foodSgstPct}%:</span>
                         <strong className="text-slate-900 tabular-nums font-bold">₹{sgst.toFixed(2)}</strong>
                       </div>
                     </>
-                  ) : (
+                  ) : !hasGstBifurcation ? (
                     <div className="flex justify-between py-1.5 border-t border-slate-100 text-emerald-700 text-xs font-semibold">
                       <span>Taxes & Duties:</span>
-                      <span>Net total is inclusive of all taxes</span>
+                      <span>No GST charged (Non-GST Bill)</span>
                     </div>
+                  ) : null}
+
+                  {deliveryFee > 0 && (
+                    <>
+                      <div className="flex justify-between py-0.5 border-t border-slate-100">
+                        <span className="font-medium">Delivery Charge (SAC 996812):</span>
+                        <strong className="text-slate-900 tabular-nums font-bold">₹{deliveryFee.toFixed(2)}</strong>
+                      </div>
+                      {hasGstBifurcation && deliveryGstAmount > 0 && (
+                        deliveryIgstAmount > 0 ? (
+                          <div className="flex justify-between py-0.5">
+                            <span className="font-medium">Delivery IGST @ {deliveryGstPercentage}%:</span>
+                            <strong className="text-slate-900 tabular-nums font-bold">₹{deliveryIgstAmount.toFixed(2)}</strong>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="flex justify-between py-0.5">
+                              <span className="font-medium">Delivery CGST @ {deliveryGstPercentage / 2}%:</span>
+                              <strong className="text-slate-900 tabular-nums font-bold">₹{deliveryCgstAmount.toFixed(2)}</strong>
+                            </div>
+                            <div className="flex justify-between py-0.5">
+                              <span className="font-medium">Delivery SGST @ {deliveryGstPercentage / 2}%:</span>
+                              <strong className="text-slate-900 tabular-nums font-bold">₹{deliverySgstAmount.toFixed(2)}</strong>
+                            </div>
+                          </>
+                        )
+                      )}
+                    </>
                   )}
 
-                  <div className="flex justify-between py-0.5 border-t border-slate-200 text-slate-500">
+                  <div className="flex justify-between py-0.5 border-t border-slate-200 text-slate-600">
                     <span>Round Off (+/-):</span>
-                    <span className="tabular-nums font-medium">₹0.00</span>
+                    <span className="tabular-nums font-semibold">{roundOffDisplay}</span>
                   </div>
 
-                  {/* Grand Total Double Border Line */}
+                  {/* Invoice Total Double Border Line */}
                   <div className="border-t-2 border-b-4 border-double border-slate-900 py-2.5 mt-2 flex justify-between items-baseline">
                     <span className="font-black text-sm uppercase tracking-tight text-slate-900">
                       {hasGstBifurcation ? 'Net Invoice Amount:' : 'Net Payable Amount:'}
@@ -1033,19 +1269,30 @@ export default function OrderTrackingPage({
 
                 {/* Settlement Badge */}
                 <div className="border-2 border-slate-800 bg-slate-50 px-4 py-2 rounded-lg text-center sm:text-right space-y-0.5">
-                  <div className="flex items-center justify-center sm:justify-end gap-1.5 text-emerald-700 font-black">
+                  <div
+                    className={`flex items-center justify-center sm:justify-end gap-1.5 font-black ${
+                      isPaid ? 'text-emerald-700' : 'text-amber-700'
+                    }`}
+                  >
                     <CheckCheck className="w-4 h-4" />
-                    <span>SETTLED IN FULL</span>
+                    <span>{isPaid ? 'SETTLED IN FULL' : 'PAYMENT PENDING'}</span>
                   </div>
                   <p className="text-[11px] text-slate-600">
-                    Payment Mode: <strong className="text-slate-900 uppercase">{paymentMode || (isPaid ? 'CASH' : 'PENDING')}</strong>
+                    Payment Mode:{' '}
+                    <strong className="text-slate-900 uppercase">
+                      {paymentMode || (isPaid ? 'PAID' : 'PENDING')}
+                    </strong>
                   </p>
                 </div>
 
               </div>
 
               <div className="text-center text-[11px] text-slate-500 pt-2 border-t border-slate-200">
-                <p>Thank you for dining with us! Please visit again. 🙏</p>
+                <p>
+                  {hasGstBifurcation && cleanGst
+                    ? `Tax Invoice issued and GST collected directly by ${restaurantDisplayName} (GSTIN: ${cleanGst}).`
+                    : `Bill issued directly by ${restaurantDisplayName}. Thank you for dining with us! 🙏`}
+                </p>
               </div>
 
             </div>
@@ -1058,7 +1305,8 @@ export default function OrderTrackingPage({
                     Need extra desserts, beverages, or breads?
                   </h4>
                   <p className="text-xs text-slate-500">
-                    Add items directly to your bill for {activeOrderData.tableName || 'Table 04'}
+                    Add items directly to your order
+                    {isDineIn && activeOrderData.tableName ? ` for ${activeOrderData.tableName}` : ''}
                   </p>
                 </div>
                 <button
@@ -1075,159 +1323,507 @@ export default function OrderTrackingPage({
         )}
 
         {/* ========================================================================= */}
-        {/* VIEW 2: STRUCTURED KITCHEN STATUS (Clean KDS Progress)                   */}
+        {/* VIEW 2: LIVE ORDER TRACKER (Warm Editorial Progress + Order Breakdown)    */}
         {/* ========================================================================= */}
-        {activeTab === 'tracker' && (
-          <div className="space-y-5 animate-fadeIn">
-            
-            <div className="bg-white border-2 border-slate-300 rounded-xl p-6 sm:p-8 space-y-6 shadow-sm">
-              
-              {/* Headline */}
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-slate-200 pb-5">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 animate-pulse" />
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                      Live Kitchen Display Status
+        {activeTab === 'tracker' && (() => {
+          const fulfillmentTitle = isHomeDelivery
+            ? 'Home Delivery'
+            : isSelfPickup
+            ? 'Pickup Token'
+            : activeOrderData.tableName
+            ? 'Dine-In Table'
+            : 'Order Ticket';
+          const fulfillmentValue = isHomeDelivery
+            ? `#${cleanOrderId || '1048'}`
+            : isSelfPickup
+            ? activeOrderData.pickupToken || `#${cleanOrderId || '1048'}`
+            : activeOrderData.tableName || activeOrderData.pickupToken || `#${cleanOrderId || '1048'}`;
+
+          const statusHeadline = isCancelled
+            ? 'Order Cancelled'
+            : isHomeDelivery
+            ? currentStage === 4
+              ? 'Order Delivered'
+              : currentStage === 3
+              ? 'Packed & Out for Delivery'
+              : currentStage === 2
+              ? 'Kitchen is Preparing Your Meal'
+              : currentStage === 1
+              ? 'Order Confirmed by Restaurant'
+              : 'Order Placed · Waiting Confirmation'
+            : isSelfPickup
+            ? currentStage === 4
+              ? 'Order Picked Up'
+              : currentStage === 3
+              ? 'Ready for Pickup at Counter!'
+              : currentStage === 2
+              ? 'Kitchen is Preparing Your Order'
+              : currentStage === 1
+              ? 'Order Confirmed by Restaurant'
+              : 'Order Placed · Waiting Confirmation'
+            : currentStage === 4
+            ? 'Order Completed & Served'
+            : currentStage === 3
+            ? 'Dishes Ready to Serve'
+            : currentStage === 2
+            ? 'Chef is Preparing in Kitchen'
+            : currentStage === 1
+            ? 'Order Confirmed by Kitchen'
+            : 'Order Placed with Cashier';
+
+          const statusSubtitle = isCancelled
+            ? 'This order was cancelled. Check payment details or browse restaurants to place a new order.'
+            : isHomeDelivery
+            ? currentStage === 4
+              ? 'Delivered to your doorstep. Thank you for ordering directly with Menza!'
+              : currentStage === 3
+              ? 'Your order has been packed and dispatched for delivery.'
+              : currentStage === 2
+              ? 'Freshly cooking your order before packing it for dispatch.'
+              : 'Restaurant kitchen has received your delivery order.'
+            : isSelfPickup
+            ? currentStage === 4
+              ? 'Collected from the pickup counter. Enjoy your meal!'
+              : currentStage === 3
+              ? `Show ${fulfillmentValue} at the pickup counter to collect your order.`
+              : currentStage === 2
+              ? 'Your order is cooking and will be packed at the pickup counter soon.'
+              : 'Restaurant kitchen has queued your pickup order.'
+            : currentStage === 4
+            ? 'Hope you enjoyed your meal! Visit us again soon.'
+            : currentStage === 3
+            ? `Staff is bringing your dishes to ${activeOrderData.tableName || 'your table'}.`
+            : currentStage === 2
+            ? `Fresh ingredients are cooking in the pans for ${activeOrderData.tableName || 'your table'}.`
+            : 'Your ticket is queued in the kitchen system.';
+
+          const otpChars = String(activeOrderData.handoverOtp || '').trim().split('');
+
+          return (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start animate-fadeIn">
+              {/* LEFT COLUMN: Live Progress Banner + Fulfillment & Verification Cards */}
+              <div className="lg:col-span-7 space-y-4">
+                {/* Green Active Status Hero Banner with Café / Scooter Vector */}
+                <section className="rounded-3xl bg-white border border-[#EAE4DC] p-4 sm:p-5 shadow-[0_8px_28px_-16px_rgba(24,24,27,0.08)]">
+                  <div
+                    className={`rounded-2xl p-4 sm:p-6 flex items-end justify-between gap-3 relative overflow-hidden ${
+                      isCancelled
+                        ? 'bg-red-50 border border-red-200/80'
+                        : 'bg-gradient-to-br from-[#ECFDF3] via-[#E5FAED] to-[#DCF6E6] border border-[#CBEBD7]'
+                    }`}
+                  >
+                    <div className="space-y-2 min-w-0 flex-1 relative z-10">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        {isCancelled ? (
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-red-700">
+                            <AlertCircle className="w-3.5 h-3.5" />
+                            <span>Cancelled</span>
+                          </span>
+                        ) : currentStage === 4 ? (
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-[#15803D]">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A]" />
+                            <span>Completed</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-[#15803D]">
+                            <span className="w-2.5 h-2.5 rounded-full bg-[#16A34A] animate-pulse" />
+                            <span>Live Progress</span>
+                          </span>
+                        )}
+                        <span className="text-[11px] font-semibold text-[#52525B]">
+                          {orderTimeFormatted}
+                        </span>
+                      </div>
+
+                      <h2 className="font-display text-lg sm:text-2xl font-black text-[#18181B] tracking-tight leading-snug">
+                        {statusHeadline}
+                      </h2>
+                      <p className="text-xs sm:text-[13px] text-[#3F4A42] leading-relaxed max-w-md">
+                        {statusSubtitle}
+                      </p>
+                    </div>
+
+                    {/* Clean Vector Cafe & Rider Illustration */}
+                    {!isCancelled && (
+                      <div
+                        aria-hidden="true"
+                        className="w-24 sm:w-36 shrink-0 self-end pointer-events-none select-none -mr-1 -mb-1"
+                      >
+                        <svg viewBox="0 0 160 100" className="w-full h-auto">
+                          <ellipse cx="88" cy="90" rx="64" ry="6" fill="#C9E9D5" />
+                          {/* Restaurant Stall */}
+                          <rect x="92" y="34" width="54" height="52" rx="4" fill="#FFF7F2" stroke="#E8CFC2" strokeWidth="1.5" />
+                          <path d="M88 34h62l-5-14H93l-5 14Z" fill="#F28A63" />
+                          <path d="M88 34h12.4v5a6.2 6.2 0 0 1-12.4 0v-5Zm12.4 0h12.4v5a6.2 6.2 0 0 1-12.4 0v-5Zm12.4 0h12.4v5a6.2 6.2 0 0 1-12.4 0v-5Zm12.4 0h12.4v5a6.2 6.2 0 0 1-12.4 0v-5Zm12.4 0H150v5a6.2 6.2 0 0 1-12.4 0v-5Z" fill="#E85D04" opacity="0.9" />
+                          <rect x="100" y="50" width="16" height="16" rx="2" fill="#FFE6D8" />
+                          <rect x="122" y="48" width="16" height="38" rx="2" fill="#E96D44" />
+                          {/* Delivery Scooter & Rider (only for Delivery) or Fresh Bowl accent */}
+                          {isHomeDelivery ? (
+                            <>
+                              <circle cx="30" cy="80" r="9" fill="#27272A" />
+                              <circle cx="30" cy="80" r="4" fill="#E4E4E7" />
+                              <circle cx="68" cy="80" r="9" fill="#27272A" />
+                              <circle cx="68" cy="80" r="4" fill="#E4E4E7" />
+                              <path d="M24 72c0-7 8-12 18-12h15l7 14H24v-2Z" fill="#E85D04" />
+                              <rect x="16" y="46" width="20" height="17" rx="3" fill="#F59E0B" />
+                              <path d="M56 60l-6-16 8-4 4 12" fill="#EA580C" />
+                              <circle cx="48" cy="36" r="6" fill="#FBBF24" />
+                              <path d="M42 36a6 6 0 0 1 12 0h-12Z" fill="#E85D04" />
+                            </>
+                          ) : (
+                            <>
+                              <path d="M26 68h44a22 22 0 0 1-44 0Z" fill="#E85D04" />
+                              <path d="M36 52c0-4 3-7 3-10m11 10c0-4 3-7 3-10m11 10c0-4 3-7 3-10" stroke="#16A34A" strokeWidth="2.5" strokeLinecap="round" fill="none" />
+                            </>
+                          )}
+                        </svg>
+                      </div>
+                    )}
+                  </div>
+                </section>
+
+                {/* Delivery / Fulfillment Mode Strip Card */}
+                <section className="rounded-3xl bg-white border border-[#EAE4DC] p-4 sm:p-5 space-y-3.5 shadow-[0_8px_28px_-16px_rgba(24,24,27,0.08)]">
+                  <div className="rounded-2xl border border-[#EAE4DC] bg-[#FAF7F2]/40 px-3.5 py-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-10 h-10 rounded-full bg-[#EFF7F2] border border-[#DCECE2] text-[#15803D] flex items-center justify-center shrink-0">
+                        {isHomeDelivery ? (
+                          <Bike className="w-5 h-5" />
+                        ) : isSelfPickup ? (
+                          <ShoppingBag className="w-5 h-5" />
+                        ) : (
+                          <UtensilsCrossed className="w-5 h-5" />
+                        )}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#71717A]">
+                          {isHomeDelivery ? 'Delivery Mode' : isSelfPickup ? 'Pickup Mode' : 'Service Mode'}
+                        </div>
+                        <div className="text-sm font-black text-[#18181B] truncate">
+                          {isHomeDelivery ? 'Home Delivery' : isSelfPickup ? 'Self Pickup' : activeOrderData.tableName || 'Dine-In'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <span className="px-3 py-1 rounded-full bg-white border border-[#EAE4DC] text-xs font-extrabold text-[#18181B] shrink-0 shadow-2xs tabular-nums">
+                      {fulfillmentValue}
                     </span>
                   </div>
-                  <h3 className="text-xl sm:text-2xl font-black text-slate-900">
-                    {currentStage === 4
-                      ? 'Order Completed & Served'
-                      : currentStage === 3
-                      ? 'Dishes Ready to Serve'
-                      : currentStage === 2
-                      ? 'Chef is Preparing in Kitchen'
-                      : currentStage === 1
-                      ? 'Order Confirmed by Kitchen'
-                      : 'Order Placed with Cashier'}
-                  </h3>
-                  <p className="text-xs text-slate-500 font-medium">
-                    {currentStage === 4
-                      ? 'Hope you enjoyed your meal! Visit us again soon.'
-                      : currentStage === 3
-                      ? `Staff is bringing your dishes to ${activeOrderData.tableName || 'your table'}.`
-                      : currentStage === 2
-                      ? `Fresh ingredients are cooking in the pans for ${activeOrderData.tableName || 'your table'}.`
-                      : 'Your ticket is queued in the kitchen system.'}
-                  </p>
-                </div>
 
-                <div className="border border-slate-300 rounded-lg p-3 bg-slate-50 text-right shrink-0">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Table Assigned</span>
-                  <strong className="text-base font-black text-slate-900 block font-mono">
-                    {activeOrderData.tableName || activeOrderData.pickupToken || `#${cleanOrderId || '1048'}`}
-                  </strong>
-                </div>
+                  {/* Restaurant-Managed Self-Delivery Card */}
+                  {isHomeDelivery && !isCancelled && (
+                    <div className="rounded-2xl border border-[#EAE4DC] bg-white p-4 space-y-3">
+                      <div className="flex items-start gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-[#EFF7F2] border border-[#DCECE2] text-[#15803D] flex items-center justify-center shrink-0">
+                          <Store className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-black uppercase tracking-wider text-[#18181B]">
+                              Delivery Managed by Restaurant
+                            </span>
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EFF7F2] border border-[#DCECE2] text-[#2F4B37] text-[10.5px] font-extrabold">
+                              <Store className="w-3 h-3" />
+                              <span>Restaurant-Managed</span>
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#52525B] leading-relaxed">
+                            {currentStage === 4
+                              ? `Delivered by ${restaurantDisplayName}'s delivery arrangement.`
+                              : currentStage === 3
+                              ? `${restaurantDisplayName} is handling your delivery (via its own rider or an external parcel courier arranged by the restaurant). Keep your 4-digit PIN ready on arrival.`
+                              : `Delivery is managed directly by ${restaurantDisplayName} using its own delivery rider or an external parcel courier arranged by the restaurant.`}
+                          </p>
+                          {(deliveryHouseFlatFloor || deliveryAddress || deliveryLandmark) && (
+                            <div className="flex items-start gap-1.5 text-[11.5px] text-[#3F3F46] pt-0.5">
+                              <MapPin className="w-3.5 h-3.5 text-[#15803D] shrink-0 mt-0.5" />
+                              <span className="leading-snug">
+                                {[deliveryHouseFlatFloor, deliveryAddress, deliveryLandmark ? `Near ${deliveryLandmark}` : '']
+                                  .filter(Boolean)
+                                  .join(', ')}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {restaurantContactPhone && (
+                        <div>
+                          <a
+                            href={`tel:${restaurantContactPhone}`}
+                            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-[#EFF7F2] hover:bg-[#E2F2E8] border border-[#CBE0D2] text-xs font-extrabold text-[#15803D] transition-colors no-underline"
+                          >
+                            <Phone className="w-3.5 h-3.5" />
+                            <span>Call Restaurant</span>
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Delivery / Pickup Verification PIN Card */}
+                  {(isHomeDelivery || isSelfPickup) && !isCancelled && activeOrderData.handoverOtp && (
+                    <div className="rounded-2xl bg-[#FDF6F1] border border-[#F2DFD3] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div
+                          className={`w-10 h-10 rounded-full border flex items-center justify-center shrink-0 ${
+                            activeOrderData.isHandoverOtpVerified
+                              ? 'bg-[#EFF7F2] border-[#DCECE2] text-[#15803D]'
+                              : 'bg-white border-[#F5E4D9] text-[#E85D04]'
+                          }`}
+                        >
+                          <ShieldCheck className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-black uppercase tracking-wider text-[#18181B]">
+                              {isHomeDelivery ? 'Delivery Verification PIN' : 'Pickup Verification PIN'}
+                            </span>
+                            {activeOrderData.isHandoverOtpVerified && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D] text-[10px] font-extrabold">
+                                <Check className="w-3 h-3" />
+                                <span>Verified</span>
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11.5px] text-[#52525B] mt-0.5 leading-snug">
+                            {activeOrderData.isHandoverOtpVerified
+                              ? 'Your order handover was verified with this PIN.'
+                              : isHomeDelivery
+                              ? 'Share this 4-digit PIN with your delivery partner only after receiving your order.'
+                              : 'Show this 4-digit PIN at the restaurant counter when collecting your takeaway order.'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="inline-flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-white border border-[#EAE4DC] shadow-2xs shrink-0 self-start sm:self-center">
+                        {otpChars.map((ch, cIdx) => (
+                          <span key={cIdx} className="font-mono text-lg sm:text-xl font-black text-[#18181B]">
+                            {ch}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </section>
               </div>
 
-              {/* 5-Step Stepper with Clean Borderlines */}
-              <div className="py-2">
-                <div className="relative">
-                  <div className="absolute top-4 left-4 right-4 h-1 bg-slate-200 -z-0" />
-                  <div
-                    className="absolute top-4 left-4 h-1 bg-slate-900 transition-all duration-500 -z-0"
-                    style={{
-                      width: `${Math.min(100, Math.max(0, (currentStage / (TIMELINE_STEPS.length - 1)) * 100))}%`,
-                    }}
-                  />
+              {/* RIGHT COLUMN: Vertical Timeline Card + Items Ordered Card */}
+              <div className="lg:col-span-5 space-y-4">
+                {/* 5-Step Vertical Timeline Card */}
+                {!isCancelled && (
+                  <section className="rounded-3xl bg-white border border-[#EAE4DC] p-5 space-y-4 shadow-[0_8px_28px_-16px_rgba(24,24,27,0.08)]">
+                    <div className="space-y-0">
+                      {timelineSteps.map((step, idx) => {
+                        const isDone = currentStage > step.id;
+                        const isCurrent = currentStage === step.id;
+                        const isLast = idx === timelineSteps.length - 1;
+                        const Icon = step.icon;
 
-                  <div className="grid grid-cols-5 gap-1 relative z-10">
-                    {TIMELINE_STEPS.map((step) => {
-                      const isDone = currentStage > step.id;
-                      const isCurrent = currentStage === step.id;
-                      const Icon = step.icon;
+                        return (
+                          <div key={step.id} className="flex items-stretch gap-3.5">
+                            <div className="flex flex-col items-center">
+                              <div
+                                className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-all ${
+                                  isDone
+                                    ? 'bg-[#2F4B37] text-white'
+                                    : isCurrent
+                                    ? 'bg-[#16A34A] text-white ring-4 ring-[#DCFCE7]'
+                                    : 'bg-[#FAF7F2] border border-[#E0DDD8] text-[#9CA3AF]'
+                                }`}
+                              >
+                                {isDone ? <Check className="w-4 h-4 stroke-[3]" /> : <Icon className="w-4 h-4" />}
+                              </div>
+                              {!isLast && (
+                                <div
+                                  className={`w-0.5 flex-1 min-h-[20px] my-1 rounded-full ${
+                                    isDone ? 'bg-[#2F4B37]' : 'bg-[#EAE4DC]'
+                                  }`}
+                                />
+                              )}
+                            </div>
 
-                      const circleClass = isDone
-                        ? 'bg-slate-900 text-white border-2 border-slate-900'
-                        : isCurrent
-                        ? 'bg-slate-900 text-amber-400 ring-4 ring-slate-200 border-2 border-slate-900 scale-105'
-                        : 'bg-white text-slate-400 border-2 border-slate-300';
-
-                      return (
-                        <div key={step.id} className="flex flex-col items-center text-center">
-                          <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold transition-all ${circleClass}`}>
-                            {isDone ? <Check className="w-4 h-4 stroke-[3]" /> : <Icon className="w-3.5 h-3.5" />}
+                            <div className={`${isLast ? 'pb-0' : 'pb-4'} pt-1 min-w-0 flex-1 flex items-center justify-between gap-2`}>
+                              <div>
+                                <div
+                                  className={`text-[13px] font-black ${
+                                    isCurrent
+                                      ? 'text-[#15803D]'
+                                      : isDone
+                                      ? 'text-[#18181B]'
+                                      : 'text-[#9CA3AF]'
+                                  }`}
+                                >
+                                  {step.title}
+                                </div>
+                                <div className="text-[11px] text-[#71717A]">{step.subtitle}</div>
+                              </div>
+                              {isCurrent && (
+                                <span className="px-2.5 py-0.5 rounded-full bg-[#DCFCE7] border border-[#BBF7D0] text-[#15803D] text-[10.5px] font-extrabold shrink-0">
+                                  Current
+                                </span>
+                              )}
+                            </div>
                           </div>
-                          <span className={`text-[11px] sm:text-xs mt-2 font-bold ${
-                            isCurrent ? 'text-slate-900 font-extrabold' : isDone ? 'text-slate-800' : 'text-slate-400'
-                          }`}>
-                            {step.title}
+                        );
+                      })}
+                    </div>
+
+                    {/* Meta Strip: Paid Status + Address Pin + Refresh */}
+                    <div className="pt-3.5 border-t border-[#F2EEE8] space-y-2.5 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-extrabold text-[11px] border ${
+                            isPaid
+                              ? 'bg-[#EFF7F2] text-[#2F4B37] border-[#DCECE2]'
+                              : 'bg-amber-50 text-amber-800 border-amber-200'
+                          }`}
+                        >
+                          <CreditCard className="w-3.5 h-3.5" />
+                          <span className="uppercase">
+                            {isPaid ? 'Paid' : 'Pending'} · {paymentMode || (isPaid ? 'Online' : 'Counter')}
                           </span>
-                          <span className="hidden sm:inline text-[10px] text-slate-400 mt-0.5">
-                            {step.subtitle}
+                        </span>
+                      </div>
+
+                      {isHomeDelivery && deliveryAddress && (
+                        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FAF7F2] border border-[#EAE4DC] text-[#52525B] text-[11px] font-medium">
+                          <MapPin className="w-3.5 h-3.5 text-[#E85D04] shrink-0" />
+                          <span className="truncate">{deliveryAddress}</span>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => loadOrder(true)}
+                        disabled={refreshing}
+                        className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#E85D04] hover:underline cursor-pointer disabled:opacity-60"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                        <span>{refreshing ? 'Updating...' : 'Refresh Status'}</span>
+                      </button>
+                    </div>
+                  </section>
+                )}
+
+                {/* Items Ordered Card */}
+                <section className="rounded-3xl bg-white border border-[#EAE4DC] p-5 space-y-4 shadow-[0_8px_28px_-16px_rgba(24,24,27,0.08)]">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-black text-[#18181B]">
+                      Items Ordered ({itemsList.length})
+                    </h3>
+                    <span className="text-[11px] font-semibold text-[#71717A]">{fulfillmentTitle}</span>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {itemsList.map((it: any, idx) => {
+                      const qty = Number(it.quantity || 1);
+                      const unitP = Number(it.amount ?? it.unitPrice ?? it.price ?? 0);
+                      const rowAmt = Number(it.totalAmount ?? unitP * qty);
+                      const thumbUrl =
+                        it.imageUrl && it.imageUrl !== api.IMAGE_NOT_AVAILABLE ? it.imageUrl : '';
+                      return (
+                        <div
+                          key={idx}
+                          className="rounded-2xl border border-[#EAE4DC] bg-[#FAF7F2]/60 p-3 flex items-center justify-between gap-3 text-xs"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {thumbUrl ? (
+                              <img
+                                src={thumbUrl}
+                                alt={it.itemName || it.name || 'Dish'}
+                                className="w-11 h-11 rounded-xl object-cover border border-[#EAE4DC] shrink-0"
+                              />
+                            ) : (
+                              <VegBadge isVeg={it.isVeg} name={it.itemName || it.name} />
+                            )}
+                            <div className="min-w-0">
+                              <div className="font-extrabold text-[#18181B] truncate flex items-center gap-1.5">
+                                {thumbUrl && <VegBadge isVeg={it.isVeg} name={it.itemName || it.name} />}
+                                <span className="truncate">
+                                  {qty} × {it.itemName || it.name}
+                                </span>
+                              </div>
+                              {it.cookingInstruction && (
+                                <div className="text-[11px] text-[#71717A] italic truncate mt-0.5">
+                                  &ldquo;{it.cookingInstruction}&rdquo;
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <span className="font-black text-[#18181B] tabular-nums shrink-0 text-sm">
+                            ₹{rowAmt.toFixed(0)}
                           </span>
                         </div>
                       );
                     })}
                   </div>
-                </div>
-              </div>
 
-              {/* Dishes Preparation Grid */}
-              <div className="pt-2 border-t border-slate-200">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
-                  Items Ordered ({itemsList.length})
-                </h4>
-                <div className="border border-slate-300 rounded-lg divide-y divide-slate-200 text-xs">
-                  {itemsList.map((it, idx) => (
-                    <div key={idx} className="p-3 flex items-center justify-between bg-white">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <VegBadge isVeg={it.isVeg} name={it.itemName || it.name} />
-                        <span className="font-bold text-slate-900 truncate">{it.itemName || it.name}</span>
-                      </div>
-                      <span className="font-bold bg-slate-100 border border-slate-300 px-2 py-0.5 rounded text-slate-800">
-                        Qty: {it.quantity || 1}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
+                  <div className="flex items-baseline justify-between pt-2 border-t border-dashed border-[#E4DDD3]">
+                    <span className="text-xs font-semibold text-[#71717A]">Order Total</span>
+                    <strong className="text-lg font-black text-[#18181B] tabular-nums">
+                      ₹{grandTotal.toFixed(2)}
+                    </strong>
+                  </div>
 
-              {/* Back to Receipt Callout */}
-              <div className="flex items-center justify-between border border-slate-300 bg-slate-50 p-4 rounded-lg text-xs">
-                <div>
-                  <span className="text-slate-600">Total bill for this ticket is </span>
-                  <strong className="text-slate-900 font-bold tabular-nums">₹{grandTotal.toFixed(2)}</strong>
-                </div>
-                <button
-                  onClick={() => setActiveTab('receipt')}
-                  className="py-2 px-3.5 bg-slate-900 text-white font-bold rounded-md hover:bg-slate-800 transition cursor-pointer flex items-center gap-1.5"
-                >
-                  <ReceiptText className="w-3.5 h-3.5" />
-                  <span>View Tax Invoice</span>
-                </button>
-              </div>
+                  <div className="flex items-center gap-2.5">
+                    {onExploreMenu && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onExploreMenu(
+                            Number(activeOrderData.restaurantId),
+                            Number(activeOrderData.tableId || 0)
+                          )
+                        }
+                        className="flex-1 h-11 px-3 rounded-2xl border border-[#EAE4DC] bg-white hover:bg-[#FAF7F2] text-xs font-extrabold text-[#18181B] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <ShoppingBag className="w-3.5 h-3.5 text-[#E85D04]" />
+                        <span>View Menu</span>
+                      </button>
+                    )}
 
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('receipt')}
+                      className="flex-1 h-11 px-3 bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] hover:from-[#F26B0A] hover:to-[#D93F04] text-white text-xs font-extrabold rounded-2xl transition-all cursor-pointer inline-flex items-center justify-center gap-1.5 shadow-[0_10px_22px_-8px_rgba(234,76,8,0.5)]"
+                    >
+                      <ReceiptText className="w-3.5 h-3.5" />
+                      <span>{hasGstBifurcation ? 'View Tax Invoice' : 'View Bill'}</span>
+                    </button>
+                  </div>
+                </section>
+              </div>
             </div>
-
-          </div>
-        )}
+          );
+        })()}
 
       </main>
 
       {/* ========================================================================= */}
-      {/* 4. MOBILE BOTTOM FIXED DOCK                                               */}
+      {/* 4. MOBILE BILL ACTION DOCK (Shown only on Bill/Invoice tab)               */}
       {/* ========================================================================= */}
-      <div className="fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-300 p-3 shadow-lg no-print sm:hidden floating-dock">
-        <div className="flex items-center gap-2 max-w-md mx-auto">
-          <button
-            onClick={handleOpenWhatsAppShare}
-            className="flex-1 py-3 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs cursor-pointer"
-          >
-            <MessageCircle className="w-4 h-4 fill-current" />
-            <span>WhatsApp Bill</span>
-          </button>
-          
-          <button
-            onClick={handlePrint}
-            className="flex-1 py-3 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs cursor-pointer"
-          >
-            <Download className="w-4 h-4 text-amber-400" />
-            <span>Download PDF</span>
-          </button>
+      {activeTab === 'receipt' && (
+        <div className="fixed bottom-[76px] left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#EAE5DC] p-3 shadow-lg no-print sm:hidden floating-dock">
+          <div className="flex items-center gap-2 max-w-md mx-auto">
+            <button
+              onClick={handleOpenWhatsAppShare}
+              className="flex-1 py-3 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs cursor-pointer"
+            >
+              <MessageCircle className="w-4 h-4 fill-current" />
+              <span>WhatsApp Bill</span>
+            </button>
+            
+            <button
+              onClick={handlePrint}
+              className="flex-1 py-3 px-3 rounded-xl bg-[#18181B] hover:bg-zinc-800 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs cursor-pointer"
+            >
+              <Download className="w-4 h-4 text-amber-400" />
+              <span>Download PDF</span>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* ========================================================================= */}
       {/* 5. INTERACTIVE WHATSAPP DISPATCH MODAL                                     */}
@@ -1248,7 +1844,7 @@ export default function OrderTrackingPage({
                 <span>Send Bill to WhatsApp</span>
               </h3>
               <p className="text-xs text-slate-600">
-                Enter the customer's 10-digit mobile number to deliver this official tax invoice & PDF link.
+                Enter the customer's 10-digit mobile number to deliver this restaurant bill / invoice link.
               </p>
             </div>
 

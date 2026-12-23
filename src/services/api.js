@@ -436,6 +436,24 @@ export const generateCustomerOtp = async (
   }
 };
 
+export const isPlaceholderCustomerName = (val) => {
+  const s = String(val || '').trim();
+  if (!s) return true;
+  return /^(guest(\s+\d+)?|customer|valued\s+diner)$/i.test(s);
+};
+
+export const normalizeCustomerAuth = (raw, fallbackMobile = '') => {
+  if (!raw && !fallbackMobile) return null;
+  const cleanMob = sanitizeIndianMobile(raw?.mobileNumber || raw?.mobile || fallbackMobile || '');
+  const cleanName = String(raw?.name || '').trim();
+  return {
+    ...(raw && typeof raw === 'object' ? raw : {}),
+    mobile: cleanMob,
+    mobileNumber: cleanMob,
+    name: cleanName || (cleanMob ? `Guest ${cleanMob.slice(-4)}` : 'Customer'),
+  };
+};
+
 export const verifyCustomerOtpAndLogin = async (
   mobile,
   otpCode,
@@ -463,17 +481,18 @@ export const verifyCustomerOtpAndLogin = async (
       }
     );
 
+    const normalized = normalizeCustomerAuth(res.data, cleanMobile);
     if (res.data?.token) {
       setAuthToken(res.data.token);
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(
           'menza_customer_user',
-          JSON.stringify(res.data)
+          JSON.stringify(normalized)
         );
       }
     }
 
-    return res.data;
+    return normalized;
   } catch (err) {
     if (err.isRateLimited) throw err;
     // Fallback to /api/Auth/Login
@@ -490,17 +509,18 @@ export const verifyCustomerOtpAndLogin = async (
       }
     );
 
+    const normalized = normalizeCustomerAuth(res.data, cleanMobile);
     if (res.data?.token) {
       setAuthToken(res.data.token);
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(
           'menza_customer_user',
-          JSON.stringify(res.data)
+          JSON.stringify(normalized)
         );
       }
     }
 
-    return res.data;
+    return normalized;
   }
 };
 
@@ -508,10 +528,102 @@ export const getSavedCustomer = () => {
   if (typeof localStorage === 'undefined') return null;
   try {
     const raw = localStorage.getItem('menza_customer_user');
-    return raw ? JSON.parse(raw) : null;
+    return raw ? normalizeCustomerAuth(JSON.parse(raw)) : null;
   } catch {
     return null;
   }
+};
+
+export const updateSavedCustomerName = (nextName) => {
+  const cleanName = String(nextName || '').trim();
+  const current = getSavedCustomer();
+  if (!current || !cleanName) return current;
+  const updated = normalizeCustomerAuth({ ...current, name: cleanName }, current.mobileNumber);
+  if (typeof localStorage !== 'undefined' && updated) {
+    try {
+      localStorage.setItem('menza_customer_user', JSON.stringify(updated));
+      const cleanMob = sanitizeIndianMobile(updated.mobileNumber || updated.mobile || '');
+      if (cleanMob) {
+        localStorage.setItem(
+          'menza_guest_profile',
+          JSON.stringify({ name: updated.name, mobileNumber: cleanMob })
+        );
+      }
+    } catch {}
+  }
+  return updated;
+};
+
+/**
+ * After OTP verification, fetch saved addresses and order history for this mobile number,
+ * enrich customer name from account/address/order records if generic, and persist locally.
+ */
+export const hydrateCustomerProfileByMobile = async (
+  mobile,
+  authPayload = null,
+  restaurantId = null
+) => {
+  const cleanMob = sanitizeIndianMobile(mobile || authPayload?.mobileNumber || authPayload?.mobile || '');
+  const baseCustomer = normalizeCustomerAuth(authPayload || getSavedCustomer(), cleanMob);
+
+  const [addrRes, ordRes] = await Promise.allSettled([
+    cleanMob ? getCustomerDeliveryAddresses(cleanMob) : Promise.resolve([]),
+    cleanMob ? getRestaurantOrders(restaurantId || null, cleanMob) : Promise.resolve([]),
+  ]);
+
+  const addresses = addrRes.status === 'fulfilled' && Array.isArray(addrRes.value) ? addrRes.value : [];
+  const orders = ordRes.status === 'fulfilled' && Array.isArray(ordRes.value) ? ordRes.value : [];
+  const defaultAddress = addresses.find((a) => a.isDefault) || addresses[0] || null;
+
+  let resolvedName = String(baseCustomer?.name || '').trim();
+  if (isPlaceholderCustomerName(resolvedName)) {
+    const addrWithName = addresses.find((a) => !isPlaceholderCustomerName(a?.recipientName));
+    const ordWithName = orders.find((o) => !isPlaceholderCustomerName(o?.customerName));
+    if (addrWithName?.recipientName) {
+      resolvedName = String(addrWithName.recipientName).trim();
+    } else if (ordWithName?.customerName) {
+      resolvedName = String(ordWithName.customerName).trim();
+    }
+  }
+
+  const enrichedCustomer = normalizeCustomerAuth(
+    {
+      ...baseCustomer,
+      name: resolvedName || baseCustomer?.name,
+    },
+    cleanMob
+  );
+
+  if (typeof localStorage !== 'undefined' && enrichedCustomer) {
+    try {
+      localStorage.setItem('menza_customer_user', JSON.stringify(enrichedCustomer));
+      const existingGuestRaw = localStorage.getItem('menza_guest_profile');
+      const existingGuest = existingGuestRaw ? JSON.parse(existingGuestRaw) : {};
+      const finalName = !isPlaceholderCustomerName(enrichedCustomer.name)
+        ? enrichedCustomer.name
+        : !isPlaceholderCustomerName(existingGuest?.name)
+        ? existingGuest.name
+        : enrichedCustomer.name;
+      localStorage.setItem(
+        'menza_guest_profile',
+        JSON.stringify({
+          name: finalName,
+          mobileNumber: cleanMob,
+        })
+      );
+      if (finalName !== enrichedCustomer.name) {
+        enrichedCustomer.name = finalName;
+        localStorage.setItem('menza_customer_user', JSON.stringify(enrichedCustomer));
+      }
+    } catch {}
+  }
+
+  return {
+    customer: enrichedCustomer,
+    addresses,
+    defaultAddress,
+    orders,
+  };
 };
 
 export const clearCustomerAuth = () => {
@@ -557,18 +669,9 @@ export const switchRestaurant = async (
 ========================================================= */
 
 export const getOrderTypes = async (restaurantId = null) => {
-  const filterActiveAndNonDelivery = (list) => {
+  const filterActiveOrderTypes = (list) => {
     if (!Array.isArray(list)) return [];
-    return list.filter((t) => {
-      const name = String(t.typeName || t.name || t.code || '').toLowerCase();
-      const desc = String(t.description || '').toLowerCase();
-      return (
-        t.isActive !== false &&
-        Number(t.id) !== 3 &&
-        !name.includes('delivery') &&
-        !desc.includes('delivery')
-      );
-    });
+    return list.filter((t) => t && t.isActive !== false);
   };
 
   // 1. Try restaurant-specific active order types if restaurantId is provided
@@ -576,7 +679,7 @@ export const getOrderTypes = async (restaurantId = null) => {
     try {
       const res = await api.get(`/api/OrderTypeMaster/restaurant/${restaurantId}/active`);
       if (Array.isArray(res.data) && res.data.length > 0) {
-        return filterActiveAndNonDelivery(res.data);
+        return filterActiveOrderTypes(res.data);
       }
     } catch (err) {
       console.warn('Restaurant-specific order types unavailable, trying platform master:', err?.message);
@@ -587,7 +690,7 @@ export const getOrderTypes = async (restaurantId = null) => {
   try {
     const res = await api.get('/api/OrderTypeMaster');
     if (Array.isArray(res.data) && res.data.length > 0) {
-      return filterActiveAndNonDelivery(res.data);
+      return filterActiveOrderTypes(res.data);
     }
   } catch (error) {
     console.warn('Platform OrderTypeMaster unavailable, trying fallback:', error?.message);
@@ -597,7 +700,7 @@ export const getOrderTypes = async (restaurantId = null) => {
   try {
     const fallbackRes = await api.get('/api/Order/Types');
     if (fallbackRes.data && Array.isArray(fallbackRes.data) && fallbackRes.data.length > 0) {
-      return filterActiveAndNonDelivery(fallbackRes.data);
+      return filterActiveOrderTypes(fallbackRes.data);
     }
   } catch {
     console.log('OrderType API unavailable, using fallback.');
@@ -613,6 +716,11 @@ export const getOrderTypes = async (restaurantId = null) => {
       id: 2,
       typeName: 'Self Pickup',
       description: 'Self Pickup / Takeaway',
+    },
+    {
+      id: 3,
+      typeName: 'Delivery',
+      description: 'Home delivery from restaurant',
     },
     {
       id: 4,
@@ -647,13 +755,37 @@ export const getOriginalImageUrl = (url) => {
   }
 
   const trimmed = url.trim().replace(/^["']|["']$/g, '');
+  const lower = trimmed.toLowerCase();
 
   if (
     !trimmed ||
-    trimmed === 'null' ||
-    trimmed === 'undefined'
+    lower === 'null' ||
+    lower === 'undefined' ||
+    lower === 'string' ||
+    trimmed === IMAGE_NOT_AVAILABLE
   ) {
     return '';
+  }
+
+  // Keep local bundled static assets & blob URIs intact
+  if (
+    trimmed.startsWith('/images/') ||
+    trimmed.startsWith('/assets/') ||
+    trimmed.startsWith('blob:')
+  ) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('images/') || trimmed.startsWith('assets/')) {
+    return `/${trimmed}`;
+  }
+
+  // Recover external Unsplash URLs that were mistakenly wrapped as Azure Blob SAS URLs by older backend versions
+  const unsplashWrappedMatch = trimmed.match(/\.blob\.core\.windows\.net\/[^/]+\/(photo-[^/?#]+)/i);
+  if (unsplashWrappedMatch && unsplashWrappedMatch[1]) {
+    return `https://images.unsplash.com/${unsplashWrappedMatch[1]}?auto=format&fit=crop&w=900&q=80`;
+  }
+  if (/^photo-[a-zA-Z0-9_-]+$/i.test(trimmed)) {
+    return `https://images.unsplash.com/${trimmed}?auto=format&fit=crop&w=900&q=80`;
   }
 
   // If already an absolute URL
@@ -759,6 +891,30 @@ export const getUnitDescription = (item) => {
   return 'no.';
 };
 
+export const formatServingUnitLabel = (item) => {
+  if (!item) return '';
+  const hasExplicitUnit = Boolean(
+    item.unitName ||
+      item.unitDescription ||
+      item.unitTypeName ||
+      item.unitTitle ||
+      item.unitOfMeasure ||
+      item.uom ||
+      item.unit_name ||
+      item.unit?.name ||
+      item.unit?.unitName ||
+      (typeof item.unit === 'string' && item.unit.trim() !== '' && isNaN(Number(item.unit.trim()))) ||
+      Number(item.unitId || item.unitTypeId || (typeof item.unit === 'number' ? item.unit : 0)) > 1
+  );
+  if (!hasExplicitUnit) return '';
+  const unitLabel = getUnitDescription(item);
+  if (!unitLabel || unitLabel === 'no.') return '';
+  const rawQty = Number(item.quantity ?? item.portionQuantity ?? 1);
+  const qty = !isNaN(rawQty) && rawQty > 0 ? rawQty : 1;
+  const qtyText = Number.isInteger(qty) ? String(qty) : String(Number(qty.toFixed(2)));
+  return `${qtyText} ${unitLabel}`;
+};
+
 /* =========================================================
    FALLBACK MENU
 ========================================================= */
@@ -768,6 +924,20 @@ const getCuratedFallbackItems = () => [];
 /* =========================================================
    NORMALIZE MENU
 ========================================================= */
+
+export const normalizeItemVegFlag = (item) => {
+  const rawVeg =
+    item?.isVeg ??
+    item?.IsVeg ??
+    item?.isVegetarian ??
+    item?.IsVegetarian;
+  if (rawVeg === undefined || rawVeg === null) return true;
+  if (typeof rawVeg === 'string') {
+    const v = rawVeg.trim().toLowerCase();
+    return !['false', '0', 'no', 'nonveg', 'non-veg', 'non_veg'].includes(v);
+  }
+  return Boolean(Number(rawVeg) !== 0 && rawVeg !== false);
+};
 
 const normalizeCatalogData = (
   data,
@@ -825,10 +995,7 @@ const normalizeCatalogData = (
           ? Number(item.amount)
           : Number(item.price || 0),
 
-      isVeg:
-        item.isVeg !== undefined
-          ? item.isVeg
-          : true,
+      isVeg: normalizeItemVegFlag(item),
 
       isAvailable:
         item.isAvailable !== undefined
@@ -862,6 +1029,21 @@ const normalizeCatalogData = (
     encryptedRestaurantId:
       actualEncId,
 
+    storeSlug:
+      data.storeSlug ||
+      data.StoreSlug ||
+      null,
+
+    fssaiNumber:
+      data.fssaiNumber ||
+      data.FssaiNumber ||
+      null,
+
+    fssaiExpiryDate:
+      data.fssaiExpiryDate ||
+      data.FssaiExpiryDate ||
+      null,
+
     restaurantName:
       data.restaurantName ||
       data.name ||
@@ -886,7 +1068,7 @@ const normalizeCatalogData = (
       data.state ||
       '',
 
-    imageUrl:
+    imageUrl: getOriginalImageUrl(
       data.imageUrl ||
       data.ImageUrl ||
       data.restaurantImage ||
@@ -899,9 +1081,10 @@ const normalizeCatalogData = (
       data.Image ||
       data.storeImage ||
       data.storeImageUrl ||
-      '',
+      ''
+    ),
 
-    logoUrl:
+    logoUrl: getOriginalImageUrl(
       data.logoUrl ||
       data.LogoUrl ||
       data.storeImageUrl ||
@@ -914,7 +1097,8 @@ const normalizeCatalogData = (
       data.RestaurantLogoUrl ||
       data.storeLogo ||
       data.StoreLogo ||
-      '',
+      ''
+    ),
 
     isSubscriptionActive:
       data.isSubscriptionActive !==
@@ -970,8 +1154,12 @@ const normalizeCatalogData = (
         ? data.categories.map((c) => ({
             ...c,
             categoryId:
-              c.id ||
+              c.id ??
               c.categoryId,
+            categoryName:
+              c.categoryName ||
+              c.name ||
+              'Category',
           }))
         : [],
 
@@ -997,6 +1185,155 @@ const normalizeCatalogData = (
       (data.gstNumber || data.GstNumber || data.gstin || data.Gstin || data.gstNo || data.GstNo).trim().length > 0)
         ? Number(data.sgstPercentage ?? data.SgstPercentage ?? data.sgstRate ?? 2.5)
         : 0,
+
+    bankerUpiId:
+      data.bankerUpiId ||
+      data.BankerUpiId ||
+      data.upiId ||
+      data.UpiId ||
+      null,
+
+    upiId:
+      data.upiId ||
+      data.UpiId ||
+      data.bankerUpiId ||
+      data.BankerUpiId ||
+      null,
+
+    bankerAccountHolderName:
+      data.bankerAccountHolderName ||
+      data.BankerAccountHolderName ||
+      data.restaurantName ||
+      data.RestaurantName ||
+      null,
+
+    printUpiQrOnReceipts:
+      data.printUpiQrOnReceipts !== undefined
+        ? Boolean(data.printUpiQrOnReceipts)
+        : data.PrintUpiQrOnReceipts !== undefined
+        ? Boolean(data.PrintUpiQrOnReceipts)
+        : true,
+
+    contactNumber:
+      data.contactNumber ||
+      data.ContactNumber ||
+      data.contactPhone ||
+      null,
+
+    bannerImageUrl: getOriginalImageUrl(
+      data.bannerImageUrl ||
+      data.BannerImageUrl ||
+      data.imageUrl ||
+      data.ImageUrl ||
+      data.logoUrl ||
+      data.LogoUrl ||
+      ''
+    ) || null,
+
+    isDeliveryEnabled:
+      data.isDeliveryEnabled !== undefined
+        ? Boolean(data.isDeliveryEnabled)
+        : data.IsDeliveryEnabled !== undefined
+        ? Boolean(data.IsDeliveryEnabled)
+        : true,
+
+    isDineInEnabled:
+      data.isDineInEnabled !== undefined
+        ? Boolean(data.isDineInEnabled)
+        : data.IsDineInEnabled !== undefined
+        ? Boolean(data.IsDineInEnabled)
+        : true,
+
+    isSelfPickupEnabled:
+      data.isSelfPickupEnabled !== undefined
+        ? Boolean(data.isSelfPickupEnabled)
+        : data.IsSelfPickupEnabled !== undefined
+        ? Boolean(data.IsSelfPickupEnabled)
+        : true,
+
+    deliveryRadiusKm: Number(data.deliveryRadiusKm ?? data.DeliveryRadiusKm ?? 5),
+    deliveryFee: Number(data.deliveryFee ?? data.DeliveryFee ?? 0),
+    freeDeliveryAbove: Number(data.freeDeliveryAbove ?? data.FreeDeliveryAbove ?? 0),
+    minDeliveryOrderAmount: Number(data.minDeliveryOrderAmount ?? data.MinDeliveryOrderAmount ?? 0),
+
+    isPaymentRequiredForDelivery:
+      data.isPaymentRequiredForDelivery !== undefined
+        ? Boolean(data.isPaymentRequiredForDelivery)
+        : data.IsPaymentRequiredForDelivery !== undefined
+        ? Boolean(data.IsPaymentRequiredForDelivery)
+        : true,
+
+    allowCashOnDelivery:
+      data.allowCashOnDelivery !== undefined
+        ? Boolean(data.allowCashOnDelivery)
+        : data.AllowCashOnDelivery !== undefined
+        ? Boolean(data.AllowCashOnDelivery)
+        : false,
+
+    isRazorpayEnabled: Boolean(
+      data.isRazorpayOAuthConnected ??
+        data.IsRazorpayOAuthConnected ??
+        data.isRazorpayEnabled ??
+        data.IsRazorpayEnabled ??
+        data.razorpay ??
+        data.Razorpay ??
+        false
+    ),
+    isRazorpayOAuthConnected: Boolean(
+      data.isRazorpayOAuthConnected ??
+        data.IsRazorpayOAuthConnected ??
+        false
+    ),
+    razorpay: Boolean(
+      data.isRazorpayOAuthConnected ??
+        data.IsRazorpayOAuthConnected ??
+        data.isRazorpayEnabled ??
+        data.IsRazorpayEnabled ??
+        data.razorpay ??
+        data.Razorpay ??
+        false
+    ),
+    razorpayKeyId: data.razorpayKeyId || data.RazorpayKeyId || null,
+    razorpayAccountId: data.razorpayAccountId || data.RazorpayAccountId || null,
+    fssaiNumber:
+      data.fssaiNumber ||
+      data.FssaiNumber ||
+      data.fssaiLicenseNumber ||
+      data.FssaiLicenseNumber ||
+      data.fssaiLicNo ||
+      null,
+    stateCode: data.stateCode || data.StateCode || null,
+
+    dietaryType: data.dietaryType || data.DietaryType || 'VegAndNonVeg',
+
+    cuisines: Array.isArray(data.cuisines)
+      ? data.cuisines
+      : Array.isArray(data.Cuisines)
+      ? data.Cuisines
+      : typeof (data.cuisines || data.Cuisines) === 'string'
+      ? String(data.cuisines || data.Cuisines)
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [],
+
+    latitude:
+      data.latitude !== undefined && data.latitude !== null
+        ? Number(data.latitude)
+        : data.Latitude !== undefined && data.Latitude !== null
+        ? Number(data.Latitude)
+        : null,
+
+    longitude:
+      data.longitude !== undefined && data.longitude !== null
+        ? Number(data.longitude)
+        : data.Longitude !== undefined && data.Longitude !== null
+        ? Number(data.Longitude)
+        : null,
+
+    avgPrepTimeMinutes: Number(data.avgPrepTimeMinutes ?? data.AvgPrepTimeMinutes ?? 20),
+    ratingAvg: Number(data.ratingAvg ?? data.RatingAvg ?? 0),
+    ratingCount: Number(data.ratingCount ?? data.RatingCount ?? 0),
 
     items: normalizedItems,
   };
@@ -1030,31 +1367,52 @@ export const getCachedMenuCatalog = (encryptedRestaurantId) => {
   return null;
 };
 
+export const getCatalog = (encryptedRestaurantId, tableId = null) =>
+  getMenuCatalogByEncryptedId(encryptedRestaurantId, tableId);
+
 export const getMenuCatalogByEncryptedId =
-  async (encryptedRestaurantId) => {
-    const cleanEncId = (encryptedRestaurantId || '').trim();
+  async (encryptedRestaurantId, tableId = null) => {
+    const cleanEncId = (encryptedRestaurantId || '')
+      .trim()
+      .replace(/[.,;:\s]+$/, '');
     if (!cleanEncId) return null;
 
     let catalogData = null;
     let decryptedRestId = null;
 
+    const isSlugCandidate =
+      !/^\d+$/.test(cleanEncId) &&
+      !cleanEncId.startsWith('mzs_') &&
+      !cleanEncId.startsWith('mzt_') &&
+      !cleanEncId.startsWith('mza_') &&
+      !cleanEncId.startsWith('enc_') &&
+      /^[a-z0-9-]+$/i.test(cleanEncId);
+
+    // 1. Try public store menu endpoint with query parameter 'r' or 'slug' (and optional table token 't')
     try {
-      const pubRes = await api.get(
-        `/api/public/store/menu?r=${encodeURIComponent(
-          cleanEncId
-        )}`
-      );
+      const qs = new URLSearchParams();
+      if (isSlugCandidate) {
+        qs.set('slug', cleanEncId.toLowerCase());
+      } else {
+        qs.set('r', cleanEncId);
+      }
+      if (tableId) {
+        qs.set('t', String(tableId));
+      }
+      const menuUrl = `/api/public/store/menu?${qs.toString()}`;
+      const pubRes = await api.get(menuUrl);
+      const rawPubData = pubRes?.data?.data || pubRes?.data;
       if (
-        pubRes?.data &&
-        (pubRes.data.restaurantId ||
-          (Array.isArray(pubRes.data.items) && pubRes.data.items.length > 0))
+        rawPubData &&
+        (rawPubData.restaurantId ||
+          (Array.isArray(rawPubData.items) && rawPubData.items.length > 0))
       ) {
         decryptedRestId =
-          pubRes.data.restaurantId ||
+          rawPubData.restaurantId ||
           decryptRestaurantId(
             cleanEncId
           );
-        catalogData = pubRes.data;
+        catalogData = rawPubData;
       }
     } catch (e) {
       console.log(
@@ -1063,28 +1421,126 @@ export const getMenuCatalogByEncryptedId =
       );
     }
 
-    if (!catalogData) {
+    // 1b. Backwards-compatible slug fallback when remote API has not yet deployed ?slug= resolution
+    if (!catalogData && isSlugCandidate) {
+      const targetSlug = cleanEncId.toLowerCase();
+      const slugify = (val) =>
+        String(val || '')
+          .trim()
+          .toLowerCase()
+          .replace(/&/g, ' and ')
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '');
+
+      try {
+        let resolvedFallbackEnc = null;
+        const recent = getRecentRestaurants();
+        const recentHit = Array.isArray(recent)
+          ? recent.find(
+              (r) =>
+                (r?.storeSlug && String(r.storeSlug).toLowerCase() === targetSlug) ||
+                slugify(r?.restaurantName) === targetSlug
+            )
+          : null;
+        if (recentHit) {
+          resolvedFallbackEnc = recentHit.encryptedRestaurantId || encryptRestaurantId(recentHit.restaurantId);
+        }
+
+        if (!resolvedFallbackEnc) {
+          const searchWords = targetSlug.replace(/-/g, ' ');
+          const nearbyRes = await api
+            .get(`/api/public/store/nearby?q=${encodeURIComponent(searchWords)}&radiusKm=5000&page=1&pageSize=25`)
+            .catch(() => null);
+          const nearbyItems = nearbyRes?.data?.data?.items || nearbyRes?.data?.items || [];
+          const matchedRest = Array.isArray(nearbyItems)
+            ? nearbyItems.find(
+                (r) =>
+                  (r?.storeSlug && String(r.storeSlug).toLowerCase() === targetSlug) ||
+                  slugify(r?.restaurantName || r?.name) === targetSlug
+              )
+            : null;
+          if (matchedRest) {
+            resolvedFallbackEnc =
+              matchedRest.encryptedRestaurantId ||
+              (matchedRest.restaurantId ? encryptRestaurantId(matchedRest.restaurantId) : null);
+          }
+        }
+
+        if (resolvedFallbackEnc) {
+          const fallbackUrl = tableId
+            ? `/api/public/store/menu?r=${encodeURIComponent(resolvedFallbackEnc)}&t=${encodeURIComponent(String(tableId))}`
+            : `/api/public/store/menu?r=${encodeURIComponent(resolvedFallbackEnc)}`;
+          const fbRes = await api.get(fallbackUrl);
+          const fbRaw = fbRes?.data?.data || fbRes?.data;
+          if (fbRaw && (fbRaw.restaurantId || (Array.isArray(fbRaw.items) && fbRaw.items.length > 0))) {
+            decryptedRestId = fbRaw.restaurantId || decryptRestaurantId(resolvedFallbackEnc);
+            catalogData = fbRaw;
+          }
+        }
+      } catch (slugErr) {
+        console.log('Slug discovery fallback skipped:', slugErr?.message);
+      }
+    }
+
+    // 2. If cleanEncId is a session token (starts with mzs_ or mzt_), try resolving store profile or URL restId
+    if (!catalogData && (cleanEncId.startsWith('mzs_') || cleanEncId.startsWith('mzt_'))) {
+      try {
+        let candidateRestId = null;
+        if (typeof window !== 'undefined') {
+          const sp = new URLSearchParams(window.location.search);
+          const urlRestId = sp.get('restId') || sp.get('restaurantId');
+          if (urlRestId && !isNaN(Number(urlRestId))) {
+            candidateRestId = Number(urlRestId);
+          }
+        }
+
+        if (!candidateRestId) {
+          const profRes = await api.get(`/api/public/store/profile?r=${encodeURIComponent(cleanEncId)}`);
+          const profData = profRes?.data?.data || profRes?.data;
+          if (profData?.restaurantId) {
+            candidateRestId = Number(profData.restaurantId);
+          }
+        }
+
+        if (candidateRestId) {
+          decryptedRestId = candidateRestId;
+          const mappedEncId = KNOWN_ENCRYPTED_IDS[candidateRestId] || encryptRestaurantId(candidateRestId);
+          const catRes = await api.get(`/api/MenuCatalog/encrypted/${encodeURIComponent(mappedEncId)}`);
+          const catData = catRes?.data?.data || catRes?.data;
+          if (catData && (catData.restaurantId || (Array.isArray(catData.items) && catData.items.length > 0))) {
+            catalogData = catData;
+          }
+        }
+      } catch (profErr) {
+        console.log('Store profile resolution fallback:', profErr?.message);
+      }
+    }
+
+    // 3. Try /api/MenuCatalog/encrypted/:encId (only for standard encrypted IDs, never plain slugs)
+    if (!catalogData && !isSlugCandidate && !cleanEncId.startsWith('mzs_') && !cleanEncId.startsWith('mzt_')) {
       try {
         const res = await api.get(
           `/api/MenuCatalog/encrypted/${encodeURIComponent(
             cleanEncId
           )}`
         );
+        const resData = res?.data?.data || res?.data;
         if (
-          res?.data &&
-          (res.data.restaurantId ||
-            (Array.isArray(res.data.items) && res.data.items.length > 0))
+          resData &&
+          (resData.restaurantId ||
+            (Array.isArray(resData.items) && resData.items.length > 0))
         ) {
           decryptedRestId =
-            res.data?.restaurantId ||
+            resData?.restaurantId ||
             decryptRestaurantId(cleanEncId);
-          catalogData = res.data;
+          catalogData = resData;
         }
       } catch (err) {
         console.log('MenuCatalog fallback failed:', err?.message);
       }
     }
 
+    // 4. Cached catalog fallback (only for exact matching restaurant token)
     if (!catalogData || !Array.isArray(catalogData.items) || catalogData.items.length === 0) {
       const cached = getCachedMenuCatalog(cleanEncId);
       if (cached) {
@@ -1095,6 +1551,80 @@ export const getMenuCatalogByEncryptedId =
 
     if (!catalogData || !Array.isArray(catalogData.items) || catalogData.items.length === 0) {
       return null;
+    }
+
+    // Dynamically fetch live UPI configuration directly from API for this specific restaurant
+    try {
+      let liveUpiRes = null;
+      const upiLookupKey = catalogData.encryptedRestaurantId || (!isSlugCandidate ? cleanEncId : '');
+      if (upiLookupKey) {
+        liveUpiRes = await api.get(`/api/public/store/upi-config?r=${encodeURIComponent(upiLookupKey)}`).catch(() => null);
+      }
+      if (!liveUpiRes?.data?.bankerUpiId && !liveUpiRes?.data?.upiId && decryptedRestId) {
+        liveUpiRes = await api.get(`/api/public/store/restaurant/${decryptedRestId}/upi-config`).catch(() => null);
+      }
+      const liveUpi = liveUpiRes?.data?.data || liveUpiRes?.data;
+      if (liveUpi && (liveUpi.bankerUpiId || liveUpi.upiId)) {
+        catalogData.bankerUpiId = (liveUpi.bankerUpiId || liveUpi.upiId).trim();
+        catalogData.upiId = (liveUpi.upiId || liveUpi.bankerUpiId).trim();
+        if (liveUpi.bankerAccountHolderName) {
+          catalogData.bankerAccountHolderName = liveUpi.bankerAccountHolderName.trim();
+        }
+        if (liveUpi.contactNumber) {
+          catalogData.contactNumber = liveUpi.contactNumber.trim();
+        }
+      }
+    } catch (e) {
+      console.log('Live restaurant UPI config fetch skipped:', e?.message);
+    }
+
+    // Dynamically fetch live store delivery/profile/payment metadata if catalog response omitted them
+    if (
+      catalogData.isDeliveryEnabled === undefined &&
+      catalogData.IsDeliveryEnabled === undefined ||
+      (catalogData.isRazorpayEnabled === undefined && catalogData.IsRazorpayEnabled === undefined && catalogData.razorpay === undefined)
+    ) {
+      try {
+        const spParams = new URLSearchParams();
+        if (isSlugCandidate) {
+          spParams.set('slug', cleanEncId.toLowerCase());
+        } else if (cleanEncId) {
+          spParams.set('r', cleanEncId);
+        }
+        if (decryptedRestId) spParams.set('restaurantId', String(decryptedRestId));
+        const spRes = await api.get(`/api/public/store/profile?${spParams.toString()}`).catch(() => null);
+        const spData = spRes?.data?.data || spRes?.data;
+        if (spData) {
+          catalogData = {
+            ...catalogData,
+            storeSlug: spData.storeSlug ?? spData.StoreSlug ?? catalogData.storeSlug,
+            isDeliveryEnabled: spData.isDeliveryEnabled ?? catalogData.isDeliveryEnabled,
+            isDineInEnabled: spData.isDineInEnabled ?? catalogData.isDineInEnabled,
+            isSelfPickupEnabled: spData.isSelfPickupEnabled ?? catalogData.isSelfPickupEnabled,
+            deliveryRadiusKm: spData.deliveryRadiusKm ?? catalogData.deliveryRadiusKm,
+            deliveryFee: spData.deliveryFee ?? catalogData.deliveryFee,
+            freeDeliveryAbove: spData.freeDeliveryAbove ?? catalogData.freeDeliveryAbove,
+            minDeliveryOrderAmount: spData.minDeliveryOrderAmount ?? catalogData.minDeliveryOrderAmount,
+            isPaymentRequiredForDelivery: spData.isPaymentRequiredForDelivery ?? catalogData.isPaymentRequiredForDelivery,
+            allowCashOnDelivery: spData.allowCashOnDelivery ?? catalogData.allowCashOnDelivery,
+            isRazorpayOAuthConnected: spData.isRazorpayOAuthConnected ?? catalogData.isRazorpayOAuthConnected,
+            isRazorpayEnabled: spData.isRazorpayOAuthConnected ?? spData.isRazorpayEnabled ?? spData.razorpay ?? catalogData.isRazorpayEnabled,
+            razorpay: spData.isRazorpayOAuthConnected ?? spData.razorpay ?? spData.isRazorpayEnabled ?? catalogData.razorpay,
+            razorpayKeyId: spData.razorpayKeyId ?? catalogData.razorpayKeyId,
+            razorpayAccountId: spData.razorpayAccountId ?? catalogData.razorpayAccountId,
+            fssaiNumber: spData.fssaiNumber ?? spData.fssaiLicenseNumber ?? catalogData.fssaiNumber,
+            stateCode: spData.stateCode ?? catalogData.stateCode,
+            dietaryType: spData.dietaryType ?? catalogData.dietaryType,
+            cuisines: spData.cuisines ?? catalogData.cuisines,
+            latitude: spData.latitude ?? catalogData.latitude,
+            longitude: spData.longitude ?? catalogData.longitude,
+            avgPrepTimeMinutes: spData.avgPrepTimeMinutes ?? catalogData.avgPrepTimeMinutes,
+            ratingAvg: spData.ratingAvg ?? catalogData.ratingAvg,
+            ratingCount: spData.ratingCount ?? catalogData.ratingCount,
+            bannerImageUrl: spData.bannerImageUrl ?? catalogData.bannerImageUrl,
+          };
+        }
+      } catch {}
     }
 
     const normalized = normalizeCatalogData(
@@ -1152,6 +1682,33 @@ export const getStoreProfile = async (
         return res2.data?.data ?? res2.data;
       }
     } catch {}
+  }
+  return null;
+};
+
+export const getRestaurantUpiConfig = async (
+  encryptedRestaurantId,
+  restaurantId = null
+) => {
+  try {
+    const params = new URLSearchParams();
+    if (encryptedRestaurantId) params.set('r', encryptedRestaurantId);
+    if (restaurantId) params.set('restaurantId', String(restaurantId));
+
+    let res = null;
+    try {
+      res = await api.get(`/api/public/store/upi-config?${params.toString()}`);
+    } catch {
+      if (restaurantId) {
+        res = await api.get(`/api/public/store/restaurant/${restaurantId}/upi-config`);
+      }
+    }
+
+    if (res?.data) {
+      return res.data;
+    }
+  } catch (e) {
+    logger.warn('Failed to fetch restaurant UPI config', { error: e?.message });
   }
   return null;
 };
@@ -1441,6 +1998,15 @@ export const getCart = async () => {
               Number(
                 item.unitPrice ??
                   item.amount ??
+                  item.price ??
+                  0
+              ),
+
+            price:
+              Number(
+                item.price ??
+                  item.unitPrice ??
+                  item.amount ??
                   0
               ),
 
@@ -1448,7 +2014,7 @@ export const getCart = async () => {
               Number(
                 item.totalAmount ??
                   Number(
-                    item.amount || 0
+                    item.amount || item.unitPrice || item.price || 0
                   ) *
                     Number(
                       item.quantity ||
@@ -1465,10 +2031,9 @@ export const getCart = async () => {
               null,
 
             variantPrice:
-              Number(
-                item.variantPrice ||
-                  0
-              ),
+              Number(item.variantPrice || 0) > 0
+                ? Number(item.variantPrice)
+                : undefined,
 
             modifiers:
               Array.isArray(
@@ -1665,6 +2230,9 @@ export const addToCart = async (
 
       unitPrice,
 
+      price:
+        unitPrice,
+
       amount:
         unitPrice,
 
@@ -1687,7 +2255,9 @@ export const addToCart = async (
           options.variantPrice ||
             itemInfo.variantPrice ||
             0
-        ),
+        ) > 0
+          ? Number(options.variantPrice || itemInfo.variantPrice)
+          : undefined,
 
       modifiers:
         Array.isArray(
@@ -2116,6 +2686,166 @@ export const updateLocalOrderStatus = (orderId, orderStatus = null, kitchenStatu
    VERY IMPORTANT FOR TRACKER
 ========================================================= */
 
+const extractOrderGstCompliance = (source, baseSubtotal, discountAmount = 0) => {
+  const isHomeDelivery = Boolean(
+    source.isHomeDelivery ||
+      source.IsHomeDelivery ||
+      Number(source.orderTypeId ?? source.OrderTypeId) === 3 ||
+      String(source.deliveryType || source.DeliveryType || '')
+        .toLowerCase()
+        .includes('delivery')
+  );
+
+  const rawGst = source.gstNumber || source.GstNumber || null;
+  const cleanGst = typeof rawGst === 'string' && rawGst.trim().length > 0 ? rawGst.trim() : null;
+
+  const explicitCgst = Number(source.cgstAmount ?? source.CgstAmount ?? source.cgst ?? 0);
+  const explicitSgst = Number(source.sgstAmount ?? source.SgstAmount ?? source.sgst ?? 0);
+  const explicitCgstPct =
+    source.cgstPercentage ??
+    source.CgstPercentage ??
+    source.foodCgstPercentage ??
+    source.FoodCgstPercentage;
+  const explicitSgstPct =
+    source.sgstPercentage ??
+    source.SgstPercentage ??
+    source.foodSgstPercentage ??
+    source.FoodSgstPercentage;
+  const hasFoodGst = Boolean(cleanGst);
+
+  const cgstPercentage = hasFoodGst
+    ? Number(explicitCgstPct !== undefined && explicitCgstPct !== null ? explicitCgstPct : 2.5)
+    : 0;
+  const sgstPercentage = hasFoodGst
+    ? Number(explicitSgstPct !== undefined && explicitSgstPct !== null ? explicitSgstPct : 2.5)
+    : 0;
+
+  const taxableFoodBase = Math.max(0, Number(baseSubtotal || 0) - Number(discountAmount || 0));
+  const cgstAmount = hasFoodGst
+    ? Number(
+        source.cgstAmount ??
+          source.CgstAmount ??
+          source.cgst ??
+          Math.round(taxableFoodBase * (cgstPercentage / 100) * 100) / 100
+      )
+    : 0;
+  const sgstAmount = hasFoodGst
+    ? Number(
+        source.sgstAmount ??
+          source.SgstAmount ??
+          source.sgst ??
+          Math.round(taxableFoodBase * (sgstPercentage / 100) * 100) / 100
+      )
+    : 0;
+  const foodTaxAmount = Math.round((cgstAmount + sgstAmount) * 100) / 100;
+
+  const deliveryFee = isHomeDelivery ? Number(source.deliveryFee ?? source.DeliveryFee ?? 0) : 0;
+  // Never calculate or carry delivery GST when the restaurant has no GST number.
+  const deliveryGstAmount = isHomeDelivery && hasFoodGst
+    ? Number(source.deliveryGstAmount ?? source.DeliveryGstAmount ?? 0)
+    : 0;
+  const deliveryCgstAmount = isHomeDelivery && hasFoodGst
+    ? Number(source.deliveryCgstAmount ?? source.DeliveryCgstAmount ?? 0)
+    : 0;
+  const deliverySgstAmount = isHomeDelivery && hasFoodGst
+    ? Number(source.deliverySgstAmount ?? source.DeliverySgstAmount ?? 0)
+    : 0;
+  const deliveryIgstAmount = isHomeDelivery && hasFoodGst
+    ? Number(source.deliveryIgstAmount ?? source.DeliveryIgstAmount ?? 0)
+    : 0;
+  const deliveryGstPercentage = isHomeDelivery && hasFoodGst
+    ? Number(source.deliveryGstPercentage ?? source.DeliveryGstPercentage ?? (deliveryGstAmount > 0 ? 18 : 0))
+    : 0;
+
+  const platformFee = isHomeDelivery ? Number(source.platformFee ?? source.PlatformFee ?? 0) : 0;
+  const platformFeeGstAmount = isHomeDelivery
+    ? Number(source.platformFeeGstAmount ?? source.PlatformFeeGstAmount ?? 0)
+    : 0;
+  const platformFeeCgstAmount = isHomeDelivery
+    ? Number(source.platformFeeCgstAmount ?? source.PlatformFeeCgstAmount ?? 0)
+    : 0;
+  const platformFeeSgstAmount = isHomeDelivery
+    ? Number(source.platformFeeSgstAmount ?? source.PlatformFeeSgstAmount ?? 0)
+    : 0;
+  const platformFeeIgstAmount = isHomeDelivery
+    ? Number(source.platformFeeIgstAmount ?? source.PlatformFeeIgstAmount ?? 0)
+    : 0;
+  const platformFeeGstPercentage = isHomeDelivery
+    ? Number(
+        source.platformFeeGstPercentage ??
+          source.PlatformFeeGstPercentage ??
+          (platformFeeGstAmount > 0 ? 18 : 0)
+      )
+    : 0;
+
+  const rawComputedTotal =
+    Math.round(
+      (taxableFoodBase +
+        foodTaxAmount +
+        deliveryFee +
+        deliveryGstAmount +
+        platformFee +
+        platformFeeGstAmount) *
+        100
+    ) / 100;
+  const roundedComputedTotal = Math.floor(rawComputedTotal + 0.5 + 1e-9);
+
+  const explicitTotal = Number(source.totalAmount ?? source.TotalAmount ?? 0);
+  const totalAmount = explicitTotal > 0 ? explicitTotal : roundedComputedTotal;
+
+  // Every bill / invoice is issued strictly by the respective restaurant.
+  const isEcoSection95 = false;
+  const collectorType = 'RESTAURANT_DIRECT';
+  const platformGstin = null;
+
+  const resolvedInvoiceNumber =
+    source.invoiceNumber ||
+    source.InvoiceNumber ||
+    source.foodInvoiceNumber ||
+    source.FoodInvoiceNumber ||
+    null;
+
+  return {
+    isHomeDelivery,
+    cleanGst,
+    hasFoodGst,
+    cgstPercentage,
+    sgstPercentage,
+    foodCgstPercentage: Number(source.foodCgstPercentage ?? source.FoodCgstPercentage ?? cgstPercentage),
+    foodSgstPercentage: Number(source.foodSgstPercentage ?? source.FoodSgstPercentage ?? sgstPercentage),
+    cgstAmount,
+    sgstAmount,
+    foodTaxAmount,
+    deliveryFee,
+    deliveryGstAmount,
+    deliveryCgstAmount,
+    deliverySgstAmount,
+    deliveryIgstAmount,
+    deliveryGstPercentage,
+    platformFee,
+    platformFeeGstAmount,
+    platformFeeCgstAmount,
+    platformFeeSgstAmount,
+    platformFeeIgstAmount,
+    platformFeeGstPercentage,
+    totalAmount,
+    collectorType,
+    isEcoSection95: false,
+    ecoGstNumber: null,
+    placeOfSupplyStateCode: source.placeOfSupplyStateCode || source.PlaceOfSupplyStateCode || null,
+    deliveryState: source.deliveryState || source.DeliveryState || null,
+    deliveryStateCode: source.deliveryStateCode || source.DeliveryStateCode || null,
+    invoiceNumber: resolvedInvoiceNumber,
+    foodInvoiceNumber: source.foodInvoiceNumber || source.FoodInvoiceNumber || resolvedInvoiceNumber,
+    platformInvoiceNumber: null,
+    platformLegalName: null,
+    platformGstin: null,
+    platformStateCode: null,
+    platformStateName: null,
+    platformAddress: null,
+  };
+};
+
 export const normalizeOrder = (
   order
 ) => {
@@ -2214,55 +2944,41 @@ export const normalizeOrder = (
       calculatedSubtotal
     ) || 0;
 
-  const rawOrderGst = order.gstNumber || order.GstNumber || null;
-  const cleanOrderGst = typeof rawOrderGst === 'string' && rawOrderGst.trim().length > 0 ? rawOrderGst.trim() : null;
-  const hasOrderGst = Boolean(cleanOrderGst);
-
-  const orderCgstRate = hasOrderGst ? Number(order.cgstPercentage ?? order.CgstPercentage ?? 2.5) : 0;
-  const orderSgstRate = hasOrderGst ? Number(order.sgstPercentage ?? order.SgstPercentage ?? 2.5) : 0;
-
-  const cgst = hasOrderGst
-    ? Number(
-        order.cgstAmount ??
-        order.cgst ??
-        Math.round(
-          effectiveSubtotal *
-            (orderCgstRate / 100) *
-            100
-        ) / 100
-      )
-    : 0;
-
-  const sgst = hasOrderGst
-    ? Number(
-        order.sgstAmount ??
-        order.sgst ??
-        Math.round(
-          effectiveSubtotal *
-            (orderSgstRate / 100) *
-            100
-        ) / 100
-      )
-    : 0;
-
-  const calculatedTotal =
-    Number(
-      (order.totalAmount > 0 ? order.totalAmount : null) ??
-      Math.round(
-        (effectiveSubtotal +
-          cgst +
-          sgst) *
-          100
-      ) / 100
-    );
+  const discountAmount = Number(order.discountAmount ?? order.DiscountAmount ?? 0);
+  const gstMeta = extractOrderGstCompliance(order, effectiveSubtotal, discountAmount);
+  const cleanOrderGst = gstMeta.cleanGst;
+  const hasOrderGst = gstMeta.hasFoodGst;
+  const orderCgstRate = gstMeta.cgstPercentage;
+  const orderSgstRate = gstMeta.sgstPercentage;
+  const cgst = gstMeta.cgstAmount;
+  const sgst = gstMeta.sgstAmount;
+  const deliveryFee = gstMeta.deliveryFee;
+  const deliveryGstAmount = gstMeta.deliveryGstAmount;
+  const platformFee = gstMeta.platformFee;
+  const calculatedTotal = gstMeta.totalAmount;
 
   const rawPaymentMode = (order.paymentMode || order.PaymentMode || order.paymentMethod || order.PaymentMethod || order.paymentType || order.PaymentType || '').toString();
-  const isOnline = rawPaymentMode.toUpperCase().includes('ONLINE') || rawPaymentMode.toUpperCase().includes('CASHFREE') || rawPaymentMode.toUpperCase().includes('UPI') || order.isOnline === true;
+  const isOnline =
+    rawPaymentMode.toUpperCase().includes('ONLINE') ||
+    rawPaymentMode.toUpperCase().includes('CASHFREE') ||
+    rawPaymentMode.toUpperCase().includes('RAZORPAY') ||
+    rawPaymentMode.toUpperCase().includes('UPI') ||
+    order.isOnline === true;
   const paymentStatus = order.paymentStatus || order.PaymentStatus || (isOnline ? 'Paid' : 'Pending');
-  const isSettled = isOnline || String(paymentStatus).toLowerCase() === 'paid' || order.isSettled === true || Boolean(order.settledDateUtc);
-  const paymentType = order.paymentType || order.PaymentType || (isOnline ? 'Cashfree Online' : 'Counter Cash');
-  const paymentMode = order.paymentMode || order.PaymentMode || order.paymentMethod || order.PaymentMethod || (isOnline ? 'ONLINE' : 'CASH');
-  const deliveryType = order.deliveryType || (order.tableId ? 'Dine-In' : 'Takeaway / Counter');
+  const isRazorpayMode = rawPaymentMode.toUpperCase().includes('RAZORPAY') || Boolean(order.razorpayOrderId || order.razorpayPaymentId);
+  const paymentType = order.paymentType || order.PaymentType || (isRazorpayMode ? 'ONLINE_RAZORPAY' : (isOnline ? 'Cashfree Online' : 'Counter Cash'));
+  const paymentMode = order.paymentMode || order.PaymentMode || order.paymentMethod || order.PaymentMethod || (isRazorpayMode ? 'RAZORPAY' : (isOnline ? 'ONLINE' : 'CASH'));
+  const isHomeDelivery = gstMeta.isHomeDelivery;
+  const orderTypeIdNum = Number(order.orderTypeId ?? order.OrderTypeId ?? (order.tableId ? 1 : 0));
+  const resolvedDefaultDeliveryType =
+    isHomeDelivery || orderTypeIdNum === 3
+      ? 'Delivery'
+      : orderTypeIdNum === 2
+      ? 'Takeaway'
+      : orderTypeIdNum === 1 || orderTypeIdNum === 4 || order.tableId
+      ? 'Dine-In'
+      : 'Takeaway';
+  const deliveryType = order.deliveryType || resolvedDefaultDeliveryType;
   let orderStatus = order.orderStatus || order.status || (isOnline ? 'Confirmed' : 'Placed');
 
   // If order status is missing, default based on payment
@@ -2270,7 +2986,16 @@ export const normalizeOrder = (
     orderStatus = isOnline ? 'Confirmed' : 'Placed';
   }
 
-  const requiresCashierConfirmation = !isOnline && !isSettled && (orderStatus === 'Placed' || orderStatus === 'Pending');
+  const isSettled = resolveOrderSettledState({
+    ...order,
+    orderStatus,
+    paymentStatus,
+    deliveryType,
+    isOnline,
+  });
+
+  const isPaidState = ['paid', 'success', 'captured', 'completed'].includes(String(paymentStatus).trim().toLowerCase());
+  const requiresCashierConfirmation = !isOnline && !isPaidState && !isSettled && (orderStatus === 'Placed' || orderStatus === 'Pending');
 
   return {
     ...order,
@@ -2351,11 +3076,13 @@ export const normalizeOrder = (
 
     tableName:
       order.tableName ||
-      (
-        order.tableId
-          ? `Table #${order.tableId}`
-          : 'Dine In'
-      ),
+      (order.tableId
+        ? `Table #${order.tableId}`
+        : isHomeDelivery || orderTypeIdNum === 3
+        ? 'Home Delivery'
+        : orderTypeIdNum === 2
+        ? 'Self Pickup'
+        : 'Dine-In'),
 
     tableId:
       order.tableId
@@ -2384,7 +3111,8 @@ export const normalizeOrder = (
       hasOrderGst
         ? Number(
             order.taxAmount ??
-              (cgst + sgst)
+              order.TaxAmount ??
+              gstMeta.foodTaxAmount
           )
         : 0,
 
@@ -2403,14 +3131,59 @@ export const normalizeOrder = (
     sgstPercentage:
       hasOrderGst ? orderSgstRate : 0,
 
+    foodCgstPercentage: gstMeta.foodCgstPercentage,
+    foodSgstPercentage: gstMeta.foodSgstPercentage,
+
+    isHomeDelivery,
+    deliveryFee,
+    deliveryGstAmount,
+    deliveryCgstAmount: gstMeta.deliveryCgstAmount,
+    deliverySgstAmount: gstMeta.deliverySgstAmount,
+    deliveryIgstAmount: gstMeta.deliveryIgstAmount,
+    deliveryGstPercentage: gstMeta.deliveryGstPercentage,
+    platformFee,
+    platformFeeGstAmount: gstMeta.platformFeeGstAmount,
+    platformFeeCgstAmount: gstMeta.platformFeeCgstAmount,
+    platformFeeSgstAmount: gstMeta.platformFeeSgstAmount,
+    platformFeeIgstAmount: gstMeta.platformFeeIgstAmount,
+    platformFeeGstPercentage: gstMeta.platformFeeGstPercentage,
+    collectorType: gstMeta.collectorType,
+    isEcoSection95: gstMeta.isEcoSection95,
+    ecoGstNumber: gstMeta.ecoGstNumber,
+    placeOfSupplyStateCode: gstMeta.placeOfSupplyStateCode,
+    deliveryState: gstMeta.deliveryState,
+    deliveryStateCode: gstMeta.deliveryStateCode,
+    invoiceNumber: gstMeta.invoiceNumber,
+    foodInvoiceNumber: gstMeta.foodInvoiceNumber,
+    platformInvoiceNumber: gstMeta.platformInvoiceNumber,
+    platformLegalName: gstMeta.platformLegalName,
+    platformGstin: gstMeta.platformGstin,
+    platformStateCode: gstMeta.platformStateCode,
+    platformStateName: gstMeta.platformStateName,
+    platformAddress: gstMeta.platformAddress,
+    deliveryAddress: order.deliveryAddress || order.DeliveryAddress || null,
+    fssaiNumber: order.fssaiNumber || order.FssaiNumber || order.fssaiLicenseNumber || null,
+    stateCode: order.stateCode || order.StateCode || null,
+
     paymentOrderId:
       order.paymentOrderId ||
+      order.razorpayOrderId ||
       order.cashfreeOrderId ||
       null,
 
     cashfreeOrderId:
       order.cashfreeOrderId ||
-      order.paymentOrderId ||
+      (!isRazorpayMode ? order.paymentOrderId : null) ||
+      null,
+
+    razorpayOrderId:
+      order.razorpayOrderId ||
+      (isRazorpayMode ? order.paymentOrderId : null) ||
+      null,
+
+    razorpayPaymentId:
+      order.razorpayPaymentId ||
+      order.transactionId ||
       null,
 
     createdDateUtc:
@@ -2425,6 +3198,35 @@ export const normalizeOrder = (
       order.estimatedPickupTime ||
       order.EstimatedPickupTime ||
       null,
+
+    pickupToken:
+      order.pickupToken ||
+      order.PickupToken ||
+      null,
+
+    tokenNumber:
+      order.tokenNumber ??
+      order.TokenNumber ??
+      null,
+
+    handoverOtp:
+      order.handoverOtp ||
+      order.HandoverOtp ||
+      null,
+
+    isHandoverOtpVerified:
+      order.isHandoverOtpVerified !== undefined
+        ? Boolean(order.isHandoverOtpVerified)
+        : order.IsHandoverOtpVerified !== undefined
+        ? Boolean(order.IsHandoverOtpVerified)
+        : false,
+
+    requiresHandoverOtp:
+      order.requiresHandoverOtp !== undefined
+        ? Boolean(order.requiresHandoverOtp)
+        : order.RequiresHandoverOtp !== undefined
+        ? Boolean(order.RequiresHandoverOtp)
+        : false,
 
     preparationTimeMinutes:
       order.preparationTimeMinutes !== undefined && order.preparationTimeMinutes !== null
@@ -2546,36 +3348,18 @@ export const placeOrder =
         0
       );
 
-    const rawDirectGst = orderPayload.gstNumber || null;
-    const cleanDirectGst = typeof rawDirectGst === 'string' && rawDirectGst.trim().length > 0 ? rawDirectGst.trim() : null;
-    const hasDirectGst = Boolean(cleanDirectGst);
-
-    const directCgstRate = hasDirectGst ? Number(orderPayload.cgstPercentage !== undefined ? orderPayload.cgstPercentage : 2.5) : 0;
-    const directSgstRate = hasDirectGst ? Number(orderPayload.sgstPercentage !== undefined ? orderPayload.sgstPercentage : 2.5) : 0;
-
-    const cgst = hasDirectGst
-      ? Math.round(
-          itemsTotal *
-            (directCgstRate / 100) *
-            100
-        ) / 100
-      : 0;
-
-    const sgst = hasDirectGst
-      ? Math.round(
-          itemsTotal *
-            (directSgstRate / 100) *
-            100
-        ) / 100
-      : 0;
-
-    const grandTotal =
-      Math.round(
-        (itemsTotal +
-          cgst +
-          sgst) *
-          100
-      ) / 100;
+    const orderDiscount = Number(orderPayload.discountAmount ?? 0);
+    const directGstMeta = extractOrderGstCompliance(orderPayload, itemsTotal, orderDiscount);
+    const cleanDirectGst = directGstMeta.cleanGst;
+    const hasDirectGst = directGstMeta.hasFoodGst;
+    const directCgstRate = directGstMeta.cgstPercentage;
+    const directSgstRate = directGstMeta.sgstPercentage;
+    const cgst = directGstMeta.cgstAmount;
+    const sgst = directGstMeta.sgstAmount;
+    const orderDeliveryFee = directGstMeta.deliveryFee;
+    const orderDeliveryGst = directGstMeta.deliveryGstAmount;
+    const orderPlatformFee = directGstMeta.platformFee;
+    const grandTotal = directGstMeta.totalAmount;
 
     const backendItems = normalizedItems.map((item) => {
       const price = Number(item.price ?? item.unitPrice ?? item.amount ?? 0);
@@ -2642,36 +3426,60 @@ export const placeOrder =
       orderTypeId: Number(orderPayload.orderTypeId || 1),
       deliveryType:
         orderPayload.deliveryType ||
-        (orderPayload.tableId ? 'Dine-In' : 'Takeaway / Counter'),
-      paymentMode:
-        (orderPayload.paymentStatus === 'Paid' || orderPayload.cashfreeOrderId || orderPayload.paymentOrderId)
-          ? 'CASHFREE'
-          : (orderPayload.paymentMode || (orderPayload.paymentMethod === 'cashfree' ? 'CASHFREE' : 'CASH')),
+        (Number(orderPayload.orderTypeId) === 3
+          ? 'Delivery'
+          : Number(orderPayload.orderTypeId) === 2
+          ? 'Takeaway'
+          : 'Dine-In'),
+      paymentMode: (() => {
+        const rawMode = String(orderPayload.paymentMode || '').toUpperCase();
+        const rawMethod = String(orderPayload.paymentMethod || '').toUpperCase();
+        if (rawMode === 'DIRECT_UPI' || rawMethod === 'DIRECT_UPI') return 'DIRECT_UPI';
+        if (rawMode === 'RAZORPAY' || rawMethod === 'RAZORPAY' || orderPayload.razorpayOrderId || orderPayload.razorpayPaymentId) return 'RAZORPAY';
+        if (rawMode === 'CASHFREE' || rawMethod === 'CASHFREE' || orderPayload.cashfreeOrderId) return 'CASHFREE';
+        if (orderPayload.paymentStatus === 'Paid' || orderPayload.paymentOrderId) return orderPayload.paymentMode || 'ONLINE';
+        return orderPayload.paymentMode || 'CASH';
+      })(),
       requiresCashierConfirmation: orderPayload.requiresCashierConfirmation !== undefined ? Boolean(orderPayload.requiresCashierConfirmation) : true,
-      paymentType:
-        orderPayload.paymentType ||
-        ((orderPayload.paymentMode === 'ONLINE' || orderPayload.paymentMode === 'CASHFREE' || orderPayload.paymentMethod === 'cashfree')
-          ? 'ONLINE_CASHFREE'
-          : 'COUNTER_CASH'),
+      paymentType: (() => {
+        if (orderPayload.paymentType) return orderPayload.paymentType;
+        const rawMode = String(orderPayload.paymentMode || '').toUpperCase();
+        const rawMethod = String(orderPayload.paymentMethod || '').toUpperCase();
+        if (rawMode === 'DIRECT_UPI' || rawMethod === 'DIRECT_UPI') return 'DIRECT_UPI';
+        if (rawMode === 'RAZORPAY' || rawMethod === 'RAZORPAY' || orderPayload.razorpayOrderId || orderPayload.razorpayPaymentId) return 'ONLINE_RAZORPAY';
+        if (rawMode === 'ONLINE' || rawMode === 'CASHFREE' || rawMethod === 'CASHFREE' || orderPayload.cashfreeOrderId) return 'ONLINE_CASHFREE';
+        return 'COUNTER_CASH';
+      })(),
       remarks: orderPayload.remarks || '',
       source: orderPayload.source || 'QR_DINEIN',
       paymentStatus:
         orderPayload.paymentStatus ||
-        (orderPayload.paymentMethod === 'cashfree' ? 'Paid' : 'Pending'),
+        ((orderPayload.paymentMethod === 'cashfree' || orderPayload.paymentMethod === 'razorpay') ? 'Paid' : 'Pending'),
       orderStatus:
         orderPayload.orderStatus ||
-        (orderPayload.paymentMethod === 'cashfree' ? 'Confirmed' : 'Placed'),
+        ((orderPayload.paymentMethod === 'cashfree' || orderPayload.paymentMethod === 'razorpay') ? 'Confirmed' : 'Placed'),
       paymentOrderId:
         orderPayload.paymentOrderId ||
+        orderPayload.razorpayOrderId ||
         orderPayload.cashfreeOrderId ||
+        orderPayload.upiUtr ||
         null,
       cashfreeOrderId:
         orderPayload.cashfreeOrderId ||
-        orderPayload.paymentOrderId ||
+        (String(orderPayload.paymentMode || '').toUpperCase() === 'RAZORPAY' ? null : orderPayload.paymentOrderId) ||
         null,
+      razorpayOrderId:
+        orderPayload.razorpayOrderId ||
+        (String(orderPayload.paymentMode || '').toUpperCase() === 'RAZORPAY' ? orderPayload.paymentOrderId : null) ||
+        null,
+      razorpayPaymentId: orderPayload.razorpayPaymentId || null,
+      upiUtr: orderPayload.upiUtr || null,
+      transactionId: orderPayload.razorpayPaymentId || orderPayload.upiUtr || orderPayload.transactionId || null,
       gstNumber: cleanDirectGst,
       cgstPercentage: hasDirectGst ? directCgstRate : 0,
       sgstPercentage: hasDirectGst ? directSgstRate : 0,
+      foodCgstPercentage: directGstMeta.foodCgstPercentage,
+      foodSgstPercentage: directGstMeta.foodSgstPercentage,
       orderAmount: orderPayload.orderAmount !== undefined ? Number(orderPayload.orderAmount) : itemsTotal,
       subTotal: orderPayload.subTotal !== undefined ? Number(orderPayload.subTotal) : itemsTotal,
       itemTotal: orderPayload.itemTotal !== undefined ? Number(orderPayload.itemTotal) : itemsTotal,
@@ -2679,6 +3487,37 @@ export const placeOrder =
       sgstAmount: hasDirectGst ? (orderPayload.sgstAmount !== undefined ? Number(orderPayload.sgstAmount) : sgst) : 0,
       taxAmount: hasDirectGst ? (orderPayload.taxAmount !== undefined ? Number(orderPayload.taxAmount) : (cgst + sgst)) : 0,
       totalAmount: orderPayload.totalAmount !== undefined ? Number(orderPayload.totalAmount) : grandTotal,
+      isHomeDelivery: directGstMeta.isHomeDelivery,
+      collectorType: directGstMeta.collectorType,
+      isEcoSection95: directGstMeta.isEcoSection95,
+      ecoGstNumber: directGstMeta.ecoGstNumber,
+      placeOfSupplyStateCode: directGstMeta.placeOfSupplyStateCode,
+      deliveryAddressId: orderPayload.deliveryAddressId ? Number(orderPayload.deliveryAddressId) : null,
+      deliveryAddress: orderPayload.deliveryAddress || null,
+      deliveryHouseFlatFloor: orderPayload.deliveryHouseFlatFloor || null,
+      deliveryLandmark: orderPayload.deliveryLandmark || null,
+      deliveryState: directGstMeta.deliveryState,
+      deliveryStateCode: directGstMeta.deliveryStateCode,
+      deliveryLatitude:
+        orderPayload.deliveryLatitude !== undefined && orderPayload.deliveryLatitude !== null
+          ? Number(orderPayload.deliveryLatitude)
+          : null,
+      deliveryLongitude:
+        orderPayload.deliveryLongitude !== undefined && orderPayload.deliveryLongitude !== null
+          ? Number(orderPayload.deliveryLongitude)
+          : null,
+      deliveryFee: orderDeliveryFee,
+      deliveryGstAmount: orderDeliveryGst,
+      deliveryCgstAmount: directGstMeta.deliveryCgstAmount,
+      deliverySgstAmount: directGstMeta.deliverySgstAmount,
+      deliveryIgstAmount: directGstMeta.deliveryIgstAmount,
+      deliveryGstPercentage: directGstMeta.deliveryGstPercentage,
+      platformFee: orderPlatformFee,
+      platformFeeGstAmount: directGstMeta.platformFeeGstAmount,
+      platformFeeCgstAmount: directGstMeta.platformFeeCgstAmount,
+      platformFeeSgstAmount: directGstMeta.platformFeeSgstAmount,
+      platformFeeIgstAmount: directGstMeta.platformFeeIgstAmount,
+      platformFeeGstPercentage: directGstMeta.platformFeeGstPercentage,
       returnUrl,
       items: backendItems,
     };
@@ -2686,6 +3525,9 @@ export const placeOrder =
     let serverOrderId = null;
     let paymentSessionId = null;
     let paymentLink = null;
+    let serverInvoiceNumber = null;
+    let serverFoodInvoiceNumber = null;
+    let serverPlatformInvoiceNumber = null;
     let lastErrorMsg = null;
 
     try {
@@ -2698,6 +3540,9 @@ export const placeOrder =
         serverOrderId = Number(serverRes.data.orderId || serverRes.data.id);
         paymentSessionId = serverRes.data.paymentSessionId || null;
         paymentLink = serverRes.data.paymentLink || null;
+        serverInvoiceNumber = serverRes.data.invoiceNumber || serverRes.data.foodInvoiceNumber || null;
+        serverFoodInvoiceNumber = serverRes.data.foodInvoiceNumber || serverRes.data.invoiceNumber || null;
+        serverPlatformInvoiceNumber = serverRes.data.platformInvoiceNumber || null;
       }
     } catch (publicErr) {
       console.warn(
@@ -2722,6 +3567,9 @@ export const placeOrder =
         });
         if (fallbackRes?.data && (fallbackRes.data.orderId || fallbackRes.data.id)) {
           serverOrderId = Number(fallbackRes.data.orderId || fallbackRes.data.id);
+          serverInvoiceNumber = fallbackRes.data.invoiceNumber || fallbackRes.data.foodInvoiceNumber || null;
+          serverFoodInvoiceNumber = fallbackRes.data.foodInvoiceNumber || fallbackRes.data.invoiceNumber || null;
+          serverPlatformInvoiceNumber = fallbackRes.data.platformInvoiceNumber || null;
         }
       } catch (fallbackErr) {
         console.warn('Fallback /api/Order/PlaceOrder error:', fallbackErr?.message);
@@ -2768,7 +3616,19 @@ export const placeOrder =
         tableName:
           orderPayload.tableId
             ? `Table #${orderPayload.tableId}`
-            : 'Takeaway',
+            : Number(orderPayload.orderTypeId) === 3
+            ? 'Home Delivery'
+            : Number(orderPayload.orderTypeId) === 2
+            ? 'Self Pickup'
+            : 'Dine-In',
+
+        deliveryType:
+          orderPayload.deliveryType ||
+          (Number(orderPayload.orderTypeId) === 3
+            ? 'Delivery'
+            : Number(orderPayload.orderTypeId) === 2
+            ? 'Takeaway'
+            : 'Dine-In'),
 
         remarks:
           orderPayload.remarks ||
@@ -2790,7 +3650,21 @@ export const placeOrder =
 
         paymentMethod:
           orderPayload.paymentMethod ||
-          'CASHFREE_SPLIT',
+          orderPayload.paymentMode ||
+          'COUNTER_CASH',
+
+        paymentMode:
+          orderPayload.paymentMode ||
+          'COUNTER_CASH',
+
+        upiUtr:
+          orderPayload.upiUtr ||
+          null,
+
+        transactionId:
+          orderPayload.upiUtr ||
+          orderPayload.transactionId ||
+          null,
 
         paymentOrderId:
           orderPayload.paymentOrderId ||
@@ -2829,13 +3703,41 @@ export const placeOrder =
         sgstPercentage:
           hasDirectGst ? directSgstRate : 0,
 
+        isHomeDelivery: directGstMeta.isHomeDelivery,
+        collectorType: 'RESTAURANT_DIRECT',
+        isEcoSection95: false,
+        ecoGstNumber: null,
+        placeOfSupplyStateCode: directGstMeta.placeOfSupplyStateCode,
+        invoiceNumber: serverInvoiceNumber || directGstMeta.invoiceNumber,
+        foodInvoiceNumber: serverFoodInvoiceNumber || directGstMeta.foodInvoiceNumber,
+        platformInvoiceNumber: null,
+        deliveryState: directGstMeta.deliveryState,
+        deliveryStateCode: directGstMeta.deliveryStateCode,
+        deliveryFee: orderDeliveryFee,
+        deliveryGstAmount: orderDeliveryGst,
+        deliveryCgstAmount: directGstMeta.deliveryCgstAmount,
+        deliverySgstAmount: directGstMeta.deliverySgstAmount,
+        deliveryIgstAmount: directGstMeta.deliveryIgstAmount,
+        deliveryGstPercentage: directGstMeta.deliveryGstPercentage,
+        platformFee: orderPlatformFee,
+        platformFeeGstAmount: directGstMeta.platformFeeGstAmount,
+        platformFeeCgstAmount: directGstMeta.platformFeeCgstAmount,
+        platformFeeSgstAmount: directGstMeta.platformFeeSgstAmount,
+        platformFeeIgstAmount: directGstMeta.platformFeeIgstAmount,
+        platformFeeGstPercentage: directGstMeta.platformFeeGstPercentage,
+        foodCgstPercentage: directGstMeta.foodCgstPercentage,
+        foodSgstPercentage: directGstMeta.foodSgstPercentage,
+        deliveryAddress: orderPayload.deliveryAddress || null,
+        razorpayOrderId: orderPayload.razorpayOrderId || null,
+        razorpayPaymentId: orderPayload.razorpayPaymentId || null,
         cashfreeOrderId:
           orderPayload.cashfreeOrderId ||
-          orderPayload.paymentOrderId ||
+          (String(orderPayload.paymentMode || '').toUpperCase() === 'RAZORPAY' ? null : orderPayload.paymentOrderId) ||
           null,
 
         paymentOrderId:
           orderPayload.paymentOrderId ||
+          orderPayload.razorpayOrderId ||
           orderPayload.cashfreeOrderId ||
           null,
 
@@ -2983,6 +3885,8 @@ export const getOrder = async (orderId, phone = '') => {
   orderTrackInFlightCache.set(cacheKey, { promise, time: now });
   return promise;
 };
+
+export const trackOrder = getOrder;
 
 /* =========================================================
    GET CURRENT DEVICE ORDERS
@@ -3445,8 +4349,38 @@ export const getLiveOrderTracking = async (
 export const updateOrderStatus =
   async (
     orderId,
-    status
+    status,
+    options = {}
   ) => {
+    const cleanOtp =
+      options && typeof options === 'object'
+        ? (options.handoverOtp || options.otp || '').toString().trim()
+        : '';
+
+    if (authToken) {
+      const res = await api.put(`/api/Order/${orderId}/Status`, {
+        status,
+        ...(cleanOtp ? { handoverOtp: cleanOtp } : {}),
+      });
+      const orders = getLocalOrders();
+      const updated = orders.map((order) =>
+        Number(order.id || order.orderId) === Number(orderId)
+          ? {
+              ...order,
+              orderStatus: status,
+              ...(cleanOtp ? { isHandoverOtpVerified: true, requiresHandoverOtp: false } : {}),
+            }
+          : order
+      );
+      saveLocalOrders(updated);
+      return {
+        success: true,
+        orderId,
+        status,
+        ...(res?.data || {}),
+      };
+    }
+
     const orders =
       getLocalOrders();
 
@@ -3477,11 +4411,13 @@ export const updateOrderStatus =
 export const updateKitchenOrderStatus =
   async (
     orderId,
-    status
+    status,
+    options = {}
   ) => {
     return updateOrderStatus(
       orderId,
-      status
+      status,
+      options
     );
   };
 
@@ -3779,6 +4715,77 @@ export const getCashfreePaymentStatus =
     return res.data;
   };
 
+/* =========================================================
+   RAZORPAY PAYMENT GATEWAY
+========================================================= */
+
+let cachedGatewayConfig = null;
+let cachedGatewayAt = 0;
+
+export const getPaymentGatewayConfig = async (forceRefresh = false) => {
+  if (!forceRefresh && cachedGatewayConfig && Date.now() - cachedGatewayAt < 60000) {
+    return cachedGatewayConfig;
+  }
+  try {
+    const res = await api.get('/api/payment/find-paymentgateway');
+    const data = res?.data?.data || res?.data || {};
+    cachedGatewayConfig = {
+      paymentGateway: data.paymentGateway || data.gateway || (data.isRazorpay ? 'Razorpay' : 'Cashfree'),
+      gateway: data.gateway || data.paymentGateway || (data.isRazorpay ? 'Razorpay' : 'Cashfree'),
+      isRazorpay: Boolean(data.isRazorpay ?? String(data.paymentGateway || data.gateway || '').toLowerCase() === 'razorpay'),
+      isCashfree: Boolean(data.isCashfree ?? String(data.paymentGateway || data.gateway || '').toLowerCase() !== 'razorpay'),
+    };
+    cachedGatewayAt = Date.now();
+    return cachedGatewayConfig;
+  } catch (e) {
+    return cachedGatewayConfig || { paymentGateway: 'Cashfree', gateway: 'Cashfree', isRazorpay: false, isCashfree: true };
+  }
+};
+
+export const initiateRazorpayCheckout = async (checkoutData) => {
+  const restaurantId = Number(checkoutData.restaurantId) || 1;
+  const amount = Number(checkoutData.amount || 0);
+  const customerName = checkoutData.customerName || 'Customer';
+  const customerPhone = checkoutData.customerPhone || '9999999999';
+  const customerEmail = checkoutData.customerEmail || `${customerPhone}@menza.customer`;
+  const tableNumber = checkoutData.tableNumber ? String(checkoutData.tableNumber) : '';
+  const orderNotes = checkoutData.orderNotes || '';
+  const returnUrl = checkoutData.returnUrl || null;
+
+  const res = await api.post('/api/razorpay/initiate-checkout', {
+    restaurantId,
+    amount,
+    customerName,
+    customerPhone,
+    customerEmail,
+    tableNumber,
+    orderNotes,
+    returnUrl,
+  });
+
+  return res.data;
+};
+
+export const verifyRazorpayPayment = async ({
+  orderId,
+  restaurantId = null,
+  razorpayPaymentId = '',
+  razorpaySignature = '',
+}) => {
+  const res = await api.post('/api/razorpay/verify', {
+    orderId,
+    restaurantId: restaurantId ? Number(restaurantId) : null,
+    razorpayPaymentId,
+    razorpaySignature,
+  });
+  return res.data;
+};
+
+export const getRazorpayPaymentStatus = async (orderId) => {
+  const res = await api.get(`/api/razorpay/status/${encodeURIComponent(orderId)}`);
+  return res.data;
+};
+
 
 /* =========================================================
    PUBLIC STORE CONFIRM PAYMENT (PublicDineInController)
@@ -3812,6 +4819,60 @@ export const confirmOrderPayment = async (orderId, paymentOrderId = '') => {
     console.warn('Public confirm-payment error:', err?.message);
   }
 
+  return updateOrderPaymentStatus(orderId, 'SUCCESS');
+};
+
+/* =========================================================
+   CONFIRM DIRECT UPI ORDER (NPCI Official Flow)
+========================================================= */
+
+export const confirmDirectUpiOrder = async (orderId, upiUtr = '', paymentStatus = 'Paid') => {
+  try {
+    const res = await api.post(
+      `/api/public/store/order/${orderId}/confirm-direct-upi?paymentOrderId=${encodeURIComponent(upiUtr)}&upiUtr=${encodeURIComponent(upiUtr)}`,
+      { orderId, upiUtr, paymentStatus, paymentMode: 'DIRECT_UPI' }
+    ).catch(async () => {
+      return await api.post(
+        `/api/public/store/order/${orderId}/confirm-payment?paymentOrderId=${encodeURIComponent(upiUtr)}`
+      );
+    });
+    if (res?.data && (res.data.orderId || res.data.id)) {
+      const normalized = normalizeOrder({
+        ...res.data,
+        id: res.data.orderId || res.data.id || orderId,
+        paymentStatus: 'Paid',
+        orderStatus: 'Confirmed',
+        paymentMode: 'DIRECT_UPI',
+        transactionId: upiUtr,
+        upiUtr,
+      });
+      saveActiveOrder(normalized);
+      const orders = getLocalOrders();
+      const updated = orders.map((o) =>
+        Number(o.id) === Number(orderId)
+          ? { ...o, paymentStatus: 'Paid', orderStatus: 'Confirmed', paymentMode: 'DIRECT_UPI', transactionId: upiUtr, upiUtr }
+          : o
+      );
+      saveLocalOrders(updated);
+      return normalized;
+    }
+  } catch (err) {
+    console.warn('Confirm direct UPI error:', err?.message);
+  }
+
+  // Guaranteed local fallback
+  const orders = getLocalOrders();
+  const updated = orders.map((o) =>
+    Number(o.id) === Number(orderId)
+      ? { ...o, paymentStatus: 'Paid', orderStatus: 'Confirmed', paymentMode: 'DIRECT_UPI', transactionId: upiUtr, upiUtr }
+      : o
+  );
+  saveLocalOrders(updated);
+  const matched = updated.find((o) => Number(o.id) === Number(orderId));
+  if (matched) {
+    saveActiveOrder(matched);
+    return matched;
+  }
   return updateOrderPaymentStatus(orderId, 'SUCCESS');
 };
 
@@ -4235,6 +5296,20 @@ export const getStoreOperatingStatus = async (restaurantId = 1) => {
           : data.isLiveKitchenStatusEnabled !== undefined
           ? Boolean(data.isLiveKitchenStatusEnabled)
           : data.status !== 'PAUSED',
+      isRazorpayEnabled: Boolean(
+        data.isRazorpayEnabled ??
+          data.IsRazorpayEnabled ??
+          data.razorpay ??
+          data.Razorpay ??
+          false
+      ),
+      razorpay: Boolean(
+        data.isRazorpayEnabled ??
+          data.IsRazorpayEnabled ??
+          data.razorpay ??
+          data.Razorpay ??
+          false
+      ),
     } : null;
   } catch (e) {
     console.warn('Failed to fetch store operating status:', e?.message);
@@ -4326,6 +5401,56 @@ export const isLiveKitchenActive = (order = null, catalog = null, storeOperating
   return true;
 };
 
+export const resolveOrderSettledState = (order = {}) => {
+  const paymentLower = String(order.paymentStatus || order.PaymentStatus || '').trim().toLowerCase();
+  const isPaid = paymentLower === 'paid' || paymentLower === 'success' || paymentLower === 'captured';
+  const orderStatusLower = String(order.orderStatus || order.status || '').trim().toLowerCase();
+  if (
+    orderStatusLower === 'cancelled' ||
+    orderStatusLower === 'pendingpayment' ||
+    orderStatusLower === 'pending_payment' ||
+    orderStatusLower === 'placed' ||
+    orderStatusLower === 'pending' ||
+    orderStatusLower === 'confirmed' ||
+    orderStatusLower === 'preparing' ||
+    orderStatusLower === 'cooking' ||
+    orderStatusLower === 'ready' ||
+    orderStatusLower === 'outfordelivery' ||
+    orderStatusLower === 'out_for_delivery' ||
+    orderStatusLower === 'dispatched'
+  ) {
+    return false;
+  }
+
+  const deliveryTypeLower = String(order.deliveryType || '').trim().toLowerCase();
+  const orderTypeIdNum = Number(order.orderTypeId || 0);
+  const isNonDineInFulfillment =
+    orderTypeIdNum === 2 ||
+    orderTypeIdNum === 3 ||
+    order.isHomeDelivery === true ||
+    deliveryTypeLower.includes('delivery') ||
+    deliveryTypeLower.includes('pickup') ||
+    deliveryTypeLower.includes('takeaway');
+
+  if (isNonDineInFulfillment) {
+    const isFulfilledStatus =
+      orderStatusLower === 'settled' ||
+      orderStatusLower === 'completed' ||
+      orderStatusLower === 'delivered' ||
+      orderStatusLower === 'pickedup' ||
+      orderStatusLower === 'picked_up' ||
+      orderStatusLower === 'picked up';
+    return isFulfilledStatus && isPaid;
+  }
+
+  return (
+    order.isOnline === true ||
+    isPaid ||
+    order.isSettled === true ||
+    Boolean(order.settledDateUtc)
+  );
+};
+
 export const getDecreasingPreparationCountdown = (order, catalog = null, storeOperatingStatus = null) => {
   const isKitchenActive = isLiveKitchenActive(order, catalog, storeOperatingStatus);
   const isKitchenDisabled = !isKitchenActive;
@@ -4350,13 +5475,10 @@ export const getDecreasingPreparationCountdown = (order, catalog = null, storeOp
   const isOnline =
     rawPaymentMode.includes('ONLINE') ||
     rawPaymentMode.includes('CASHFREE') ||
+    rawPaymentMode.includes('RAZORPAY') ||
     rawPaymentMode.includes('UPI') ||
     order.isOnline === true;
-  const isSettled =
-    isOnline ||
-    String(order.paymentStatus || '').toLowerCase() === 'paid' ||
-    order.isSettled === true ||
-    Boolean(order.settledDateUtc);
+  const isSettled = resolveOrderSettledState({ ...order, isOnline });
 
   const orderStatus = String(order.orderStatus || order.status || '').toLowerCase();
   const kitchenStatus = String(order.kitchenStatus || '').toLowerCase();
@@ -4375,19 +5497,27 @@ export const getDecreasingPreparationCountdown = (order, catalog = null, storeOp
     order.pickupToken ||
     (order.tokenNumber ? `TK-${order.tokenNumber}` : `TK-${order.id || ''}`);
 
-  // Phase 3: Served or Settled
+  const isOutForDelivery =
+    orderStatus === 'outfordelivery' ||
+    orderStatus === 'out_for_delivery' ||
+    orderStatus === 'dispatched';
+
+  // Phase 3: Served, Delivered, Picked Up, or Settled (excluding OutForDelivery which contains "deliver")
   const isFinished =
-    orderStatus.includes('serve') ||
-    orderStatus.includes('deliver') ||
-    orderStatus.includes('complete') ||
-    orderStatus.includes('settled') ||
-    kitchenStatus.includes('serve') ||
-    kitchenStatus.includes('deliver') ||
-    kitchenStatus.includes('complete') ||
-    kitchenStatus.includes('settled');
+    !isOutForDelivery && (
+      orderStatus.includes('serve') ||
+      orderStatus.includes('deliver') ||
+      orderStatus.includes('picked') ||
+      orderStatus.includes('complete') ||
+      orderStatus.includes('settled') ||
+      kitchenStatus.includes('serve') ||
+      kitchenStatus.includes('deliver') ||
+      kitchenStatus.includes('complete') ||
+      kitchenStatus.includes('settled')
+    );
 
   // Ready state
-  const isReady = orderStatus.includes('ready') || kitchenStatus.includes('ready');
+  const isReady = isOutForDelivery || orderStatus.includes('ready') || kitchenStatus.includes('ready');
 
   // Phase 1: Unconfirmed Cash Orders (Timer PAUSED until cashier approval)
   const isAwaitingConfirmation =
@@ -4577,6 +5707,368 @@ export const getDecreasingPreparationCountdown = (order, catalog = null, storeOp
     isTakeaway,
     statusMessage: 'Dishes are being freshly prepared in the kitchen.',
   };
+};
+
+/* =========================================================
+   DISCOVERY, LOCATION & DELIVERY APIs
+========================================================= */
+
+const RECENT_RESTAURANTS_KEY = 'menza_recent_restaurants';
+const SAVED_ADDRESSES_KEY = 'menza_saved_delivery_addresses';
+const LAST_LOCATION_KEY = 'menza_last_customer_location';
+
+export const getLastCustomerLocation = () => {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(LAST_LOCATION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.lat === 'number' && typeof parsed.lng === 'number') {
+      return parsed;
+    }
+  } catch {}
+  return null;
+};
+
+export const saveLastCustomerLocation = (loc) => {
+  if (typeof localStorage === 'undefined' || !loc) return;
+  try {
+    localStorage.setItem(LAST_LOCATION_KEY, JSON.stringify({
+      lat: Number(loc.lat),
+      lng: Number(loc.lng),
+      label: loc.label || loc.city || 'Current Location',
+      city: loc.city || '',
+      updatedAt: Date.now(),
+    }));
+  } catch {}
+};
+
+export const clearLastCustomerLocation = () => {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(LAST_LOCATION_KEY);
+  } catch {}
+};
+
+export const getRecentRestaurants = () => {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(RECENT_RESTAURANTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+export const saveRecentRestaurant = (catalogOrRest) => {
+  if (typeof localStorage === 'undefined' || !catalogOrRest) return;
+  try {
+    const encId = catalogOrRest.encryptedRestaurantId || catalogOrRest.encRestId || '';
+    const restId = Number(catalogOrRest.restaurantId || catalogOrRest.id || 0);
+    if (!encId && !restId) return;
+
+    const entry = {
+      restaurantId: restId,
+      encryptedRestaurantId: encId || encryptRestaurantId(restId),
+      storeSlug: catalogOrRest.storeSlug || null,
+      restaurantName: catalogOrRest.restaurantName || catalogOrRest.name || 'Restaurant',
+      city: catalogOrRest.city || '',
+      address: catalogOrRest.address || '',
+      logoUrl: catalogOrRest.logoUrl || catalogOrRest.imageUrl || catalogOrRest.bannerImageUrl || null,
+      bannerImageUrl: catalogOrRest.bannerImageUrl || catalogOrRest.imageUrl || null,
+      dietaryType: catalogOrRest.dietaryType || 'VegAndNonVeg',
+      isDeliveryEnabled: Boolean(catalogOrRest.isDeliveryEnabled),
+      visitedAt: Date.now(),
+    };
+
+    const existing = getRecentRestaurants().filter(
+      (r) =>
+        (encId && r.encryptedRestaurantId !== encId) &&
+        (!restId || Number(r.restaurantId) !== restId)
+    );
+    const updated = [entry, ...existing].slice(0, 10);
+    localStorage.setItem(RECENT_RESTAURANTS_KEY, JSON.stringify(updated));
+  } catch {}
+};
+
+const normalizeNearbyRestaurantCard = (rest) => {
+  if (!rest || typeof rest !== 'object') return rest;
+  const banner = getOriginalImageUrl(
+    rest.bannerImageUrl ||
+      rest.BannerImageUrl ||
+      rest.imageUrl ||
+      rest.ImageUrl ||
+      rest.bannerUrl ||
+      rest.storeImageUrl ||
+      ''
+  );
+  const logo = getOriginalImageUrl(
+    rest.logoUrl ||
+      rest.LogoUrl ||
+      rest.restaurantLogoUrl ||
+      rest.storeLogo ||
+      ''
+  );
+  return {
+    ...rest,
+    bannerImageUrl: banner || null,
+    logoUrl: logo || null,
+  };
+};
+
+const NEARBY_CACHE_TTL_MS = 30_000;
+const nearbyDiscoveryCache = new Map();
+
+const normalizeNearbyDishMatch = (dish) => {
+  if (!dish || typeof dish !== 'object') return dish;
+  return {
+    ...dish,
+    imageUrl: getOriginalImageUrl(dish.imageUrl || dish.ImageUrl || '') || null,
+    restaurantLogoUrl:
+      getOriginalImageUrl(dish.restaurantLogoUrl || dish.RestaurantLogoUrl || dish.logoUrl || '') ||
+      null,
+    restaurantBannerImageUrl:
+      getOriginalImageUrl(
+        dish.restaurantBannerImageUrl || dish.RestaurantBannerImageUrl || dish.bannerImageUrl || ''
+      ) || null,
+  };
+};
+
+export const getNearbyRestaurants = async ({
+  lat = null,
+  lng = null,
+  radiusKm = 10,
+  dietary = 'all',
+  mode = 'all',
+  q = '',
+  city = '',
+  minRating = null,
+  freeDelivery = false,
+  maxPrepMinutes = null,
+  sortBy = 'recommended',
+  page = 1,
+  pageSize = 50,
+  signal = undefined,
+  forceRefresh = false,
+} = {}) => {
+  try {
+    const params = new URLSearchParams();
+    if (lat !== null && lat !== undefined && !isNaN(Number(lat))) {
+      params.set('lat', String(Number(lat)));
+    }
+    if (lng !== null && lng !== undefined && !isNaN(Number(lng))) {
+      params.set('lng', String(Number(lng)));
+    }
+    params.set('radiusKm', String(radiusKm || 10));
+    if (dietary && dietary !== 'all') params.set('dietary', dietary);
+    if (mode && mode !== 'all') params.set('mode', mode);
+    if (q && q.trim()) params.set('q', q.trim());
+    if (city && city.trim()) params.set('city', city.trim());
+    if (minRating !== null && minRating !== undefined && Number(minRating) > 0) {
+      params.set('minRating', String(Number(minRating)));
+    }
+    if (freeDelivery) {
+      params.set('freeDelivery', 'true');
+    }
+    if (maxPrepMinutes !== null && maxPrepMinutes !== undefined && Number(maxPrepMinutes) > 0) {
+      params.set('maxPrepMinutes', String(Number(maxPrepMinutes)));
+    }
+    if (sortBy && sortBy !== 'recommended') {
+      params.set('sortBy', String(sortBy));
+    }
+    params.set('page', String(page || 1));
+    params.set('pageSize', String(pageSize || 50));
+
+    const cacheKey = params.toString();
+    if (!forceRefresh) {
+      const cached = nearbyDiscoveryCache.get(cacheKey);
+      if (cached && Date.now() - cached.ts < NEARBY_CACHE_TTL_MS) {
+        return cached.data;
+      }
+    }
+
+    const res = await api.get(`/api/public/store/nearby?${cacheKey}`, signal ? { signal } : undefined);
+    const payload = res?.data?.data || res?.data;
+    if (payload && Array.isArray(payload.items)) {
+      const resolvedPage = Number(payload.page) > 0 ? Number(payload.page) : Number(page) || 1;
+      const resolvedPageSize = Number(payload.pageSize) > 0 ? Number(payload.pageSize) : Number(pageSize) || 50;
+      const resolvedTotalCount = Number.isFinite(Number(payload.totalCount))
+        ? Number(payload.totalCount)
+        : payload.items.length;
+      const resolvedTotalPages = Number.isFinite(Number(payload.totalPages))
+        ? Number(payload.totalPages)
+        : resolvedPageSize > 0
+        ? Math.ceil(resolvedTotalCount / resolvedPageSize)
+        : 0;
+      const resolvedHasMore =
+        typeof payload.hasMore === 'boolean'
+          ? payload.hasMore
+          : resolvedPage * resolvedPageSize < resolvedTotalCount;
+
+      const normalized = {
+        ...payload,
+        page: resolvedPage,
+        pageSize: resolvedPageSize,
+        totalCount: resolvedTotalCount,
+        totalPages: resolvedTotalPages,
+        hasMore: resolvedHasMore,
+        items: payload.items.map(normalizeNearbyRestaurantCard),
+        availableCuisines: Array.isArray(payload.availableCuisines)
+          ? payload.availableCuisines.map((c) => ({
+              ...c,
+              imageUrl: getOriginalImageUrl(c?.imageUrl || '') || null,
+            }))
+          : [],
+        matchedDishes: Array.isArray(payload.matchedDishes)
+          ? payload.matchedDishes.map(normalizeNearbyDishMatch)
+          : [],
+      };
+      if (nearbyDiscoveryCache.size >= 25) {
+        const oldestKey = nearbyDiscoveryCache.keys().next().value;
+        if (oldestKey !== undefined) nearbyDiscoveryCache.delete(oldestKey);
+      }
+      nearbyDiscoveryCache.set(cacheKey, { ts: Date.now(), data: normalized });
+      return normalized;
+    }
+    if (Array.isArray(payload)) {
+      return {
+        page: 1,
+        pageSize: payload.length,
+        totalCount: payload.length,
+        totalPages: payload.length > 0 ? 1 : 0,
+        hasMore: false,
+        items: payload.map(normalizeNearbyRestaurantCard),
+        availableCuisines: [],
+        matchedDishes: [],
+      };
+    }
+  } catch (e) {
+    if (axios.isCancel(e) || e?.code === 'ERR_CANCELED' || e?.name === 'CanceledError') {
+      return {
+        aborted: true,
+        page: 1,
+        pageSize: 50,
+        totalCount: 0,
+        totalPages: 0,
+        hasMore: false,
+        items: [],
+        availableCuisines: [],
+        matchedDishes: [],
+      };
+    }
+    logger.warn('DISCOVERY', 'NEARBY_FETCH_FAILED', 'Failed to fetch nearby restaurants', { error: e?.message });
+  }
+  return {
+    page: 1,
+    pageSize: 50,
+    totalCount: 0,
+    totalPages: 0,
+    hasMore: false,
+    items: [],
+    availableCuisines: [],
+    matchedDishes: [],
+  };
+};
+
+export const getCustomerDeliveryAddresses = async (mobileNumber = '') => {
+  const deviceId = getDeviceId();
+  const cleanMobile = sanitizeIndianMobile(mobileNumber || '');
+  try {
+    const params = new URLSearchParams();
+    if (cleanMobile) params.set('mobile', cleanMobile);
+    if (deviceId) params.set('deviceId', deviceId);
+
+    const res = await api.get(`/api/public/store/addresses?${params.toString()}`);
+    const data = res?.data?.data || res?.data;
+    if (Array.isArray(data)) {
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem(SAVED_ADDRESSES_KEY, JSON.stringify(data));
+        } catch {}
+      }
+      return data;
+    }
+  } catch (e) {
+    logger.warn('DELIVERY', 'ADDRESSES_FETCH_FAILED', 'Failed to load customer addresses from API', { error: e?.message });
+  }
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const cached = JSON.parse(localStorage.getItem(SAVED_ADDRESSES_KEY) || '[]');
+      if (Array.isArray(cached)) return cached;
+    } catch {}
+  }
+  return [];
+};
+
+export const saveCustomerDeliveryAddress = async (addressPayload) => {
+  const deviceId = getDeviceId();
+  const body = {
+    ...addressPayload,
+    deviceId: addressPayload?.deviceId || deviceId,
+    mobileNumber: addressPayload?.mobileNumber
+      ? sanitizeIndianMobile(addressPayload.mobileNumber)
+      : undefined,
+    latitude: Number(addressPayload?.latitude ?? 0),
+    longitude: Number(addressPayload?.longitude ?? 0),
+  };
+
+  const res = await api.post('/api/public/store/addresses', body);
+  const saved = res?.data?.data || res?.data;
+  if (typeof localStorage !== 'undefined' && saved) {
+    try {
+      const existing = JSON.parse(localStorage.getItem(SAVED_ADDRESSES_KEY) || '[]');
+      const filtered = Array.isArray(existing)
+        ? existing.filter((a) => Number(a.id) !== Number(saved.id))
+        : [];
+      localStorage.setItem(SAVED_ADDRESSES_KEY, JSON.stringify([saved, ...filtered].slice(0, 15)));
+    } catch {}
+  }
+  return saved;
+};
+
+export const deleteCustomerDeliveryAddress = async (addressId, mobileNumber = '') => {
+  const deviceId = getDeviceId();
+  const cleanMobile = sanitizeIndianMobile(mobileNumber || '');
+  const params = new URLSearchParams();
+  if (cleanMobile) params.set('mobile', cleanMobile);
+  if (deviceId) params.set('deviceId', deviceId);
+
+  const res = await api.delete(`/api/public/store/addresses/${addressId}?${params.toString()}`);
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const existing = JSON.parse(localStorage.getItem(SAVED_ADDRESSES_KEY) || '[]');
+      if (Array.isArray(existing)) {
+        localStorage.setItem(
+          SAVED_ADDRESSES_KEY,
+          JSON.stringify(existing.filter((a) => Number(a.id) !== Number(addressId)))
+        );
+      }
+    } catch {}
+  }
+  return res?.data?.data || res?.data || { success: true };
+};
+
+export const checkDeliveryServiceability = async ({
+  encryptedRestaurantId = '',
+  restaurantId = null,
+  customerLat,
+  customerLng,
+  orderSubTotal = 0,
+  customerState = null,
+  customerStateCode = null,
+}) => {
+  const res = await api.post('/api/public/store/delivery/check-serviceability', {
+    encryptedRestaurantId: encryptedRestaurantId || null,
+    restaurantId: restaurantId ? Number(restaurantId) : null,
+    customerLat: Number(customerLat),
+    customerLng: Number(customerLng),
+    orderSubTotal: Number(orderSubTotal || 0),
+    customerState: customerState || null,
+    customerStateCode: customerStateCode || null,
+  });
+  return res?.data?.data || res?.data;
 };
 
 /* =========================================================

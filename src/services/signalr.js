@@ -4,6 +4,7 @@ import { ENV } from '../config/env';
 import { logger } from './logger';
 
 let hubConnection = null;
+let connectingPromise = null;
 let currentRestaurantId = null;
 let currentOrderId = null;
 
@@ -98,9 +99,7 @@ export function sendBrowserNotification(title, body = '', tag = 'order-update') 
     if (Notification.permission === 'granted') {
       new Notification(title, {
         body,
-        icon: '/favicon.png',
         tag,
-        badge: '/favicon.png',
       });
     }
   } catch (e) {
@@ -119,14 +118,25 @@ export async function startSignalRConnection(restaurantId = null, orderId = null
   const baseUrl = (typeof getBaseUrl === 'function' ? getBaseUrl() : ENV.API_BASE_URL).replace(/\/+$/, '');
   const hubUrl = ENV.SIGNALR_HUB_URL || `${baseUrl}/hubs/order`;
 
-  if (hubConnection && hubConnection.state === 'Connected') {
-    if (restaurantId && restaurantId !== currentRestaurantId) {
-      joinRestaurantGroup(restaurantId);
-    }
-    if (orderId && orderId !== currentOrderId) {
-      joinOrderGroup(orderId);
+  if (
+    hubConnection &&
+    (hubConnection.state === 'Connected' ||
+      hubConnection.state === 'Connecting' ||
+      hubConnection.state === 'Reconnecting')
+  ) {
+    if (hubConnection.state === 'Connected') {
+      if (restaurantId && restaurantId !== currentRestaurantId) {
+        joinRestaurantGroup(restaurantId);
+      }
+      if (orderId && orderId !== currentOrderId) {
+        joinOrderGroup(orderId);
+      }
     }
     return hubConnection;
+  }
+
+  if (connectingPromise) {
+    return connectingPromise;
   }
 
   try {
@@ -178,7 +188,9 @@ export async function startSignalRConnection(restaurantId = null, orderId = null
         null;
 
       const oStLower = String(orderStatus || '').toLowerCase();
-      if (oStLower.includes('serve') || oStLower.includes('deliver') || oStLower.includes('complete') || oStLower.includes('settled')) {
+      if (oStLower.includes('cancel') || oStLower.includes('reject')) {
+        kitchenStatus = 'Cancelled';
+      } else if (oStLower.includes('serve') || oStLower.includes('deliver') || oStLower.includes('complete') || oStLower.includes('settled')) {
         kitchenStatus = 'Served';
       } else if (!kitchenStatus && orderStatus) {
         if (oStLower.includes('ready')) {
@@ -325,7 +337,12 @@ export async function startSignalRConnection(restaurantId = null, orderId = null
     hubConnection.on('OnMenuItemAvailabilityChanged', dispatchMenuItemAvailabilityChanged);
     hubConnection.on('MenuItemAvailabilityChanged', dispatchMenuItemAvailabilityChanged);
 
-    await hubConnection.start();
+    connectingPromise = hubConnection.start();
+    try {
+      await connectingPromise;
+    } finally {
+      connectingPromise = null;
+    }
     console.log('⚡ [SignalR] OrderNotificationHub Connected successfully to', hubUrl);
     logger.signalr('SIGNALR_CONNECTED', 'SignalR hub connected successfully', {
       hubUrl,

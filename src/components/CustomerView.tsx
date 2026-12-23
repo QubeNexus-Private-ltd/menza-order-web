@@ -787,7 +787,7 @@ export default function CustomerView({
             <View style={styles.tableBannerCard}>
               <View style={styles.tableBannerLeft}>
                 <View style={styles.tableBadgeContainer}>
-                  <Utensils size={13} color="#D33401" />
+                  <Utensils size={13} color="#E85D04" />
                   <Text style={styles.tableBadgeText}>
                     {currentTable.tableName || currentTable.name || `Table #${currentTable.id}`}
                   </Text>
@@ -954,7 +954,7 @@ export default function CustomerView({
 
         {loading ? (
           <View style={styles.loaderBox}>
-            <ActivityIndicator size="large" color="#D33401" />
+            <ActivityIndicator size="large" color="#E85D04" />
             <Text style={styles.loaderText}>Loading menu...</Text>
           </View>
         ) : (items || []).length === 0 ? (
@@ -1467,9 +1467,17 @@ export default function CustomerView({
         let pillText = 'Order Placed';
         let subText = 'Order placed with restaurant.';
 
-        const isAwaitingCounterPay = !liveOrder.isPaid && !liveOrder.isOnline && String(liveOrder.paymentStatus || '').toLowerCase() !== 'paid';
+        const isPaid = String(liveOrder.paymentStatus || '').toLowerCase() === 'paid' || Boolean(liveOrder.isPaid);
+        const isDirectUpi = String(liveOrder.paymentMode || '').toUpperCase() === 'DIRECT_UPI';
+        const isAwaitingCounterPay = !isPaid && !liveOrder.isOnline && !isDirectUpi;
+        const isAwaitingUpiPay = !isPaid && isDirectUpi;
 
-        if (isAwaitingCounterPay) {
+        if (isAwaitingUpiPay) {
+          barStyle = { ...styles.liveOrderBarPlaced, backgroundColor: '#0284c7' };
+          iconNode = <Clock size={18} color="#ffffff" />;
+          pillText = 'UPI Payment Pending';
+          subText = 'Please complete your UPI payment to begin preparation.';
+        } else if (isAwaitingCounterPay) {
           barStyle = { ...styles.liveOrderBarPlaced, backgroundColor: '#d97706' };
           iconNode = <Clock size={18} color="#ffffff" />;
           pillText = 'Pay at Counter';
@@ -2320,7 +2328,7 @@ const styles = StyleSheet.create({
   tableBadgeContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFF1EC',
+    backgroundColor: '#FFF4EC',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 8,
@@ -2331,7 +2339,7 @@ const styles = StyleSheet.create({
   tableBadgeText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#D33401',
+    color: '#E85D04',
   },
   tableActionButtonsRow: {
     flexDirection: 'row',

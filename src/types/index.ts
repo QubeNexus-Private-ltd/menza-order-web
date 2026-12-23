@@ -70,6 +70,37 @@ export interface Order {
   paymentType?: string;
   paymentOrderId?: string;
   cashfreeOrderId?: string;
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
+  upiUtr?: string;
+  isHomeDelivery?: boolean;
+  deliveryAddress?: string | null;
+  deliveryFee?: number;
+  deliveryGstAmount?: number;
+  deliveryCgstAmount?: number;
+  deliverySgstAmount?: number;
+  deliveryIgstAmount?: number;
+  deliveryGstPercentage?: number;
+  platformFee?: number;
+  platformFeeGstAmount?: number;
+  platformFeeCgstAmount?: number;
+  platformFeeSgstAmount?: number;
+  platformFeeIgstAmount?: number;
+  platformFeeGstPercentage?: number;
+  collectorType?: 'PLATFORM_ECO' | 'RESTAURANT_DIRECT' | string;
+  isEcoSection95?: boolean;
+  ecoGstNumber?: string | null;
+  placeOfSupplyStateCode?: string | null;
+  invoiceNumber?: string | null;
+  foodInvoiceNumber?: string | null;
+  platformInvoiceNumber?: string | null;
+  platformLegalName?: string | null;
+  platformGstin?: string | null;
+  platformStateCode?: string | null;
+  platformStateName?: string | null;
+  platformAddress?: string | null;
+  fssaiNumber?: string | null;
+  stateCode?: string | null;
   orderStatus?: string;
   status?: string;
   kitchenStatus?: string;
@@ -86,6 +117,9 @@ export interface Order {
   pickupToken?: string;
   tokenNumber?: string | number;
   TokenNumber?: string | number;
+  handoverOtp?: string | null;
+  isHandoverOtpVerified?: boolean;
+  requiresHandoverOtp?: boolean;
   isOnline?: boolean;
   isSettled?: boolean;
   requiresCashierConfirmation?: boolean;
@@ -141,12 +175,166 @@ export interface Catalog {
   cgstPercentage?: number;
   sgstPercentage?: number;
   hasGst?: boolean;
+  chargeEcoFoodGstOnUnregisteredDelivery?: boolean;
+  ecoFoodCgstPercentage?: number;
+  ecoFoodSgstPercentage?: number;
+  deliveryFeeGstPercentage?: number;
+  deliveryPlatformFeeAmount?: number;
+  platformFeeGstPercentage?: number;
+  platformLegalName?: string | null;
+  platformGstin?: string | null;
+  platformStateCode?: string | null;
+  platformStateName?: string | null;
+  platformAddress?: string | null;
   logoUrl?: string;
   imageUrl?: string;
+  bannerImageUrl?: string;
   isKitchenActive?: boolean;
+  isDeliveryEnabled?: boolean;
+  isDineInEnabled?: boolean;
+  isSelfPickupEnabled?: boolean;
+  deliveryRadiusKm?: number;
+  deliveryFee?: number;
+  freeDeliveryAbove?: number;
+  minDeliveryOrderAmount?: number;
+  isPaymentRequiredForDelivery?: boolean;
+  allowCashOnDelivery?: boolean;
+  isRazorpayEnabled?: boolean;
+  razorpay?: boolean;
+  razorpayKeyId?: string | null;
+  fssaiNumber?: string | null;
+  stateCode?: string | null;
+  dietaryType?: string;
+  cuisines?: string[];
+  latitude?: number | null;
+  longitude?: number | null;
+  avgPrepTimeMinutes?: number;
+  ratingAvg?: number;
+  ratingCount?: number;
   categories?: Category[];
   items?: MenuItem[];
+  bankerUpiId?: string;
+  bankerAccountHolderName?: string;
+  upiId?: string;
   [key: string]: any;
+}
+
+export interface NearbyCuisineOption {
+  label: string;
+  query: string;
+  slug: string;
+  storeCount: number;
+  imageUrl?: string | null;
+}
+
+export interface NearbyDishMatch {
+  itemId: number;
+  restaurantId: number;
+  encryptedRestaurantId: string;
+  restaurantName: string;
+  restaurantLogoUrl?: string | null;
+  restaurantBannerImageUrl?: string | null;
+  itemName: string;
+  itemDescription?: string | null;
+  categoryName?: string | null;
+  imageUrl?: string | null;
+  price: number;
+  quantity?: number;
+  unitId?: number | null;
+  unitName?: string | null;
+  isVeg: boolean;
+  isSpicy?: boolean;
+  preparationTimeMinutes?: number;
+  isOpen?: boolean;
+  distanceKm?: number | null;
+  estimatedRoadDistanceKm?: number | null;
+  isWithinDeliveryRadius?: boolean;
+  isDeliveryEnabled?: boolean;
+  deliveryFee?: number;
+  freeDeliveryAbove?: number | null;
+  ratingAvg?: number;
+  avgPrepTimeMinutes?: number;
+}
+
+export interface NearbyRestaurantCard {
+  restaurantId: number;
+  encryptedRestaurantId: string;
+  restaurantName: string;
+  address?: string | null;
+  city?: string | null;
+  bannerImageUrl?: string | null;
+  logoUrl?: string | null;
+  dietaryType?: string | null;
+  cuisines?: string[];
+  isOpen?: boolean;
+  operatingStatus?: string;
+  isDeliveryEnabled?: boolean;
+  isDineInEnabled?: boolean;
+  isSelfPickupEnabled?: boolean;
+  distanceKm?: number | null;
+  estimatedRoadDistanceKm?: number | null;
+  isWithinDeliveryRadius?: boolean;
+  deliveryRadiusKm?: number;
+  deliveryFee?: number;
+  freeDeliveryAbove?: number | null;
+  minDeliveryOrderAmount?: number;
+  avgPrepTimeMinutes?: number;
+  ratingAvg?: number;
+  ratingCount?: number;
+  latitude?: number | null;
+  longitude?: number | null;
+}
+
+export interface CustomerDeliveryAddress {
+  id?: number;
+  userId?: number | null;
+  deviceId?: string | null;
+  mobileNumber?: string | null;
+  label: string;
+  recipientName?: string | null;
+  fullAddress: string;
+  houseFlatFloor?: string | null;
+  landmark?: string | null;
+  city?: string | null;
+  pincode?: string | null;
+  latitude: number;
+  longitude: number;
+  isDefault?: boolean;
+}
+
+export interface DeliveryServiceabilityResponse {
+  isServiceable: boolean;
+  isDeliveryEnabled: boolean;
+  isPaymentRequiredForDelivery: boolean;
+  allowCashOnDelivery: boolean;
+  straightDistanceKm: number;
+  estimatedRoadDistanceKm: number;
+  maxRadiusKm: number;
+  deliveryFee: number;
+  deliveryPerKmRate?: number;
+  deliveryGstAmount: number;
+  deliveryCgstAmount?: number;
+  deliverySgstAmount?: number;
+  deliveryIgstAmount?: number;
+  deliveryGstPercentage?: number;
+  platformFee: number;
+  platformFeeGstAmount?: number;
+  platformFeeCgstAmount?: number;
+  platformFeeSgstAmount?: number;
+  platformFeeIgstAmount?: number;
+  platformFeeGstPercentage?: number;
+  isInterState?: boolean;
+  placeOfSupplyStateCode?: string | null;
+  chargeEcoFoodGstOnUnregisteredDelivery?: boolean;
+  ecoFoodCgstPercentage?: number;
+  ecoFoodSgstPercentage?: number;
+  platformLegalName?: string | null;
+  platformGstin?: string | null;
+  platformStateCode?: string | null;
+  platformStateName?: string | null;
+  minDeliveryOrderAmount: number;
+  minOrderShortfall: number;
+  reason?: string | null;
 }
 
 export interface StoreOperatingStatus {
@@ -158,6 +346,9 @@ export interface StoreOperatingStatus {
   requiresCashierConfirmation?: boolean;
   isOnlinePaymentEnabled?: boolean;
   isPayAtCounterEnabled?: boolean;
+  isRazorpayEnabled?: boolean;
+  razorpay?: boolean;
+  paymentGateway?: string;
   [key: string]: any;
 }
 

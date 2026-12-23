@@ -1,12 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, Modal, StyleSheet, ActivityIndicator } from 'react-native';
-import { X, Camera, AlertCircle, RefreshCw } from 'lucide-react';
+import { X, Camera, AlertCircle, RefreshCw, Keyboard, ClipboardPaste } from 'lucide-react';
 import { Html5Qrcode, Html5QrcodeScannerState } from 'html5-qrcode';
+import { parseMenzaQrText } from '@shared/qrUtils';
+import { readClipboardTextSafe, requestHostCameraPermission } from '../utils/platformBridge';
 
 export interface QrScannerModalProps {
   visible: boolean;
   onClose: () => void;
   onSelectScanResult: (encId: string, tableId: string | number | null) => void;
+}
+
+export function parseQrText(decodedText: string): { encId: string; tableId: string | number | null } {
+  const parsed = parseMenzaQrText(decodedText);
+  return { encId: parsed.encId, tableId: parsed.tableId };
 }
 
 export default function QrScannerModal({
@@ -15,64 +21,11 @@ export default function QrScannerModal({
   onSelectScanResult,
 }: QrScannerModalProps) {
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [manualInput, setManualInput] = useState('');
   const scannerRef = useRef<Html5Qrcode | null>(null);
-
-  const parseQrText = (decodedText: string): { encId: string; tableId: string | number | null } => {
-    let encId = '';
-    let tableId: string | number | null = null;
-    const text = (decodedText || '').trim();
-
-    // 1. JSON QR
-    if (text.startsWith('{') && text.endsWith('}')) {
-      try {
-        const obj = JSON.parse(text);
-        encId = obj.r || obj.encRestId || obj.encryptedRestaurantId || (obj.restaurantId ? String(obj.restaurantId) : '');
-        if (obj.tableId || obj.table) tableId = obj.tableId || obj.table;
-        return { encId, tableId };
-      } catch {}
-    }
-
-    // 2. URL parsing
-    try {
-      if (text.includes('http://') || text.includes('https://') || text.includes('?') || text.includes('/dinein/')) {
-        const urlStr = text.startsWith('http') ? text : `https://dummy.com/${text.replace(/^\//, '')}`;
-        const u = new URL(urlStr);
-        const qR = u.searchParams.get('r') || u.searchParams.get('encRestId') || u.searchParams.get('enc') || u.searchParams.get('restaurantId');
-        const qT = u.searchParams.get('tableId') || u.searchParams.get('table');
-        if (qR) encId = qR;
-        if (qT) tableId = qT;
-
-        const dineInMatch = u.pathname.match(/\/dinein\/([^\/]+)(?:\/([^\/]+))?/);
-        if (dineInMatch) {
-          if (dineInMatch[1]) encId = dineInMatch[1];
-          if (dineInMatch[2]) tableId = dineInMatch[2];
-        }
-      }
-    } catch {}
-
-    // 3. Fallback Regex
-    if (!encId) {
-      const encMatch = text.match(/(?:encRestId|r|enc)=([^&]+)/i);
-      const restMatch = text.match(/restaurantId=([^&]+)/i);
-      if (encMatch) {
-        encId = decodeURIComponent(encMatch[1]);
-      } else if (restMatch) {
-        encId = decodeURIComponent(restMatch[1]);
-      } else {
-        encId = text;
-      }
-    }
-
-    if (!tableId) {
-      const tableMatch = text.match(/(?:tableId|table)=([^&]+)/i);
-      if (tableMatch) {
-        tableId = decodeURIComponent(tableMatch[1]);
-      }
-    }
-
-    return { encId, tableId };
-  };
+  const hasScannedRef = useRef(false);
 
   const stopScanner = async (scanner: Html5Qrcode | null) => {
     if (!scanner) return;
@@ -81,21 +34,37 @@ export default function QrScannerModal({
         await scanner.stop();
       }
       scanner.clear();
-    } catch (e) {
-      console.warn('Scanner stop error:', e);
+    } catch {}
+  };
+
+  const handleParsedSubmit = async (rawText: string) => {
+    const parsed = parseMenzaQrText(rawText);
+    if (!parsed.valid) {
+      setScanError(parsed.reason || 'Unrecognized QR code. Please scan a valid Menza QR.');
+      hasScannedRef.current = false;
+      return;
     }
+
+    if (scannerRef.current) {
+      await stopScanner(scannerRef.current);
+    }
+    onClose();
+    setTimeout(() => {
+      onSelectScanResult(parsed.encId, parsed.tableId);
+    }, 40);
   };
 
   const startCamera = async () => {
     setIsLoading(true);
     setCameraError(null);
+    setScanError(null);
+    hasScannedRef.current = false;
+    requestHostCameraPermission();
 
     try {
-      // Ensure #qr-reader element is ready in DOM
       const readerEl = document.getElementById('qr-reader');
       if (!readerEl) return;
 
-      // Clean up previous instance if any
       if (scannerRef.current) {
         await stopScanner(scannerRef.current);
       }
@@ -104,10 +73,22 @@ export default function QrScannerModal({
       scannerRef.current = html5QrCode;
 
       const onScanSuccess = async (decodedText: string) => {
+        if (hasScannedRef.current || !decodedText) return;
+        hasScannedRef.current = true;
+        const parsed = parseMenzaQrText(decodedText);
+        if (!parsed.valid) {
+          setScanError(parsed.reason || 'Not a Menza restaurant QR code. Try again.');
+          // Allow scanning again after brief cooldown
+          setTimeout(() => {
+            hasScannedRef.current = false;
+          }, 1200);
+          return;
+        }
         await stopScanner(html5QrCode);
-        const parsed = parseQrText(decodedText);
-        onSelectScanResult(parsed.encId, parsed.tableId);
         onClose();
+        setTimeout(() => {
+          onSelectScanResult(parsed.encId, parsed.tableId);
+        }, 40);
       };
 
       const qrConfig = {
@@ -117,22 +98,11 @@ export default function QrScannerModal({
       };
 
       try {
-        await html5QrCode.start(
-          { facingMode: 'environment' },
-          qrConfig,
-          onScanSuccess,
-          () => {} // per-frame scan error, safe to ignore
-        );
-      } catch (backCamErr) {
-        console.warn('Back camera unavailable, attempting any camera...', backCamErr);
+        await html5QrCode.start({ facingMode: 'environment' }, qrConfig, onScanSuccess, () => {});
+      } catch {
         const cameras = await Html5Qrcode.getCameras();
         if (cameras && cameras.length > 0) {
-          await html5QrCode.start(
-            cameras[0].id,
-            qrConfig,
-            onScanSuccess,
-            () => {}
-          );
+          await html5QrCode.start(cameras[0].id, qrConfig, onScanSuccess, () => {});
         } else {
           throw new Error('No camera found on this device.');
         }
@@ -140,170 +110,175 @@ export default function QrScannerModal({
 
       setIsLoading(false);
     } catch (err: any) {
-      console.error('Camera start failed:', err);
       setIsLoading(false);
       setCameraError(
         err?.message?.includes('Permission') || err?.name === 'NotAllowedError'
-          ? 'Camera permission denied. Please allow camera access in your browser settings.'
-          : 'Unable to open camera. Please check your camera permissions.'
+          ? 'Camera permission denied. Allow camera access or paste a menu link below.'
+          : 'Unable to open camera. Paste your table link or store code below.'
       );
     }
   };
 
   useEffect(() => {
-    if (visible) {
-      const timer = setTimeout(() => {
-        startCamera();
-      }, 100);
-      return () => {
-        clearTimeout(timer);
-        if (scannerRef.current) {
-          stopScanner(scannerRef.current);
-        }
-      };
-    } else {
+    if (!visible) {
       if (scannerRef.current) {
         stopScanner(scannerRef.current);
       }
       setCameraError(null);
+      setScanError(null);
+      setManualInput('');
       setIsLoading(true);
+      return;
     }
+
+    hasScannedRef.current = false;
+    const timer = setTimeout(() => {
+      startCamera();
+    }, 100);
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('keydown', onKey);
+      if (scannerRef.current) {
+        stopScanner(scannerRef.current);
+      }
+    };
   }, [visible]);
 
   if (!visible) return null;
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.overlay}>
-        <View style={styles.modalBox}>
-          {/* Header */}
-          <View style={styles.header}>
-            <View style={styles.titleRow}>
-              <div className="w-8 h-8 rounded-lg bg-[#D33401]/10 flex items-center justify-center">
-                <Camera size={18} color="#D33401" />
-              </div>
-              <div>
-                <Text style={styles.title}>Scan QR Code</Text>
-                <Text style={styles.subtitle}>Point camera at your table QR</Text>
-              </div>
-            </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.7}>
-              <X size={20} color="#747878" />
-            </TouchableOpacity>
-          </View>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Scan restaurant QR code"
+    >
+      <div className="w-full max-w-md rounded-3xl bg-[#18181B] border border-white/10 shadow-2xl overflow-hidden text-white">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-[#E85D04]/20 flex items-center justify-center">
+              <Camera className="w-4.5 h-4.5 text-[#FF6B3D]" />
+            </div>
+            <div>
+              <h3 className="text-sm font-extrabold text-white">Scan Restaurant or Table QR</h3>
+              <p className="text-[11px] text-zinc-400">Instant contactless menu & table ordering</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close QR scanner"
+            className="p-2 rounded-full text-zinc-400 hover:bg-white/10 hover:text-white transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
 
-          {/* Camera Viewport */}
-          <View style={styles.cameraContainer}>
-            {isLoading && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#1B1C1C] text-white z-10 p-4">
-                <ActivityIndicator size="large" color="#D33401" />
-                <span className="text-xs font-semibold text-gray-300 mt-3">Opening camera...</span>
+        <div className="p-4 space-y-3">
+          {scanError && (
+            <div className="flex items-start gap-2 rounded-xl bg-amber-500/15 border border-amber-400/30 px-3 py-2.5 text-xs text-amber-200">
+              <AlertCircle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
+              <span className="flex-1 font-medium">{scanError}</span>
+              <button
+                type="button"
+                onClick={() => setScanError(null)}
+                aria-label="Dismiss error"
+                className="text-amber-300 hover:text-white"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          <div className="relative rounded-2xl overflow-hidden bg-black min-h-[260px]">
+            {isLoading && !cameraError && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#18181B] z-10 p-4">
+                <div className="w-8 h-8 border-2 border-[#E85D04] border-t-transparent rounded-full animate-spin" />
+                <span className="text-xs font-semibold text-zinc-300 mt-3">Opening camera...</span>
               </div>
             )}
 
             {cameraError ? (
-              <div className="p-6 flex flex-col items-center justify-center text-center bg-red-50/10 rounded-2xl h-64">
-                <AlertCircle size={36} color="#ef4444" className="mb-3" />
+              <div className="p-6 flex flex-col items-center justify-center text-center min-h-[260px]">
+                <AlertCircle className="w-9 h-9 text-red-400 mb-3" />
                 <p className="text-xs text-red-200 mb-4 max-w-xs leading-relaxed">{cameraError}</p>
                 <button
+                  type="button"
                   onClick={startCamera}
-                  className="px-4 py-2 bg-[#D33401] hover:bg-[#b82d01] text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="px-4 py-2 bg-[#E85D04] hover:bg-[#D94E04] text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
-                  <RefreshCw size={14} />
-                  <span>Try Again</span>
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Retry Camera</span>
                 </button>
               </div>
             ) : (
-              <div
-                id="qr-reader"
-                style={{
-                  width: '100%',
-                  borderRadius: 16,
-                  overflow: 'hidden',
-                  backgroundColor: '#000',
-                  minHeight: 280,
-                }}
-              />
+              <div id="qr-reader" className="w-full min-h-[260px]" />
             )}
-          </View>
+          </div>
 
-          {/* Bottom helper text */}
-          <View style={styles.footer}>
-            <Text style={styles.footerText}>Align the QR code within the frame to order</Text>
-          </View>
-        </View>
-      </View>
-    </Modal>
+          {/* Direct link/store code fallback */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleParsedSubmit(manualInput);
+            }}
+            className="pt-1"
+          >
+            <label className="flex items-center gap-1.5 text-[11px] font-bold text-zinc-400 mb-1.5">
+              <Keyboard className="w-3.5 h-3.5" />
+              <span>Or paste a Menza menu link / store code</span>
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={manualInput}
+                onChange={(e) => {
+                  setManualInput(e.target.value);
+                  if (scanError) setScanError(null);
+                }}
+                placeholder="Paste link or store ID..."
+                className="flex-1 min-w-0 rounded-xl bg-white/10 border border-white/15 px-3 py-2 text-base sm:text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#E85D04]"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await readClipboardTextSafe();
+                  if (res.text) {
+                    setManualInput(res.text);
+                    setScanError(null);
+                  } else {
+                    setScanError(
+                      res.blocked
+                        ? 'Clipboard access blocked. Paste directly into the box.'
+                        : 'Clipboard is empty.'
+                    );
+                  }
+                }}
+                aria-label="Paste from clipboard"
+                className="px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white transition-colors shrink-0 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <ClipboardPaste className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Paste</span>
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-[#E85D04] hover:bg-[#D94E04] text-xs font-extrabold text-white transition-colors shrink-0 cursor-pointer"
+              >
+                Open
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
   );
 }
-
-const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 16,
-  },
-  modalBox: {
-    width: '100%',
-    maxWidth: 400,
-    backgroundColor: '#ffffff',
-    borderRadius: 24,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: '#E0DDD8',
-    gap: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.2,
-    shadowRadius: 20,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  title: {
-    color: '#1B1C1C',
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  subtitle: {
-    color: '#747878',
-    fontSize: 11,
-    fontWeight: '500',
-    marginTop: 1,
-  },
-  closeBtn: {
-    padding: 6,
-    borderRadius: 10,
-    backgroundColor: '#F5F4F0',
-  },
-  cameraContainer: {
-    width: '100%',
-    borderRadius: 16,
-    overflow: 'hidden',
-    backgroundColor: '#000000',
-    position: 'relative',
-    minHeight: 280,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  footer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingTop: 4,
-  },
-  footerText: {
-    color: '#747878',
-    fontSize: 12,
-    fontWeight: '500',
-    textAlign: 'center',
-  },
-});
