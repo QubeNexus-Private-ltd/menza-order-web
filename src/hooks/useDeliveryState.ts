@@ -7,6 +7,13 @@ import {
   resolveIndianStateCode,
 } from '@shared/cartUtils';
 
+export function getAddressLabelType(label?: string): 'home' | 'work' | 'pin' {
+  const lower = String(label || '').toLowerCase();
+  if (lower.includes('home')) return 'home';
+  if (lower.includes('work') || lower.includes('office')) return 'work';
+  return 'pin';
+}
+
 export function formatDeliveryAddressLine(addr: any): string {
   if (!addr) return '';
   if (addr.formattedAddress) {

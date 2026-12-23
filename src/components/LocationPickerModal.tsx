@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Briefcase, Home, LocateFixed, MapPin, Navigation, X, Loader2, Check } from 'lucide-react';
 import DeliveryLocationMap from './DeliveryLocationMap';
 import { useMarketplace } from '../context/MarketplaceContext';
 import * as api from '../services/api';
-import { parseNominatimReverseResponse } from '@shared/locationUtils';
+import { reverseGeocodeLocation } from '../services/googleMaps';
 
 interface LocationPickerModalProps {
   isOpen: boolean;
@@ -55,25 +55,33 @@ export default function LocationPickerModal({ isOpen, onClose }: LocationPickerM
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, customerLocation, savedCustomer?.mobileNumber, savedCustomer?.mobile, onClose]);
 
+  const lookupAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      lookupAbortRef.current?.abort();
+    };
+  }, []);
+
   const reverseLookup = async (nextLat: number, nextLng: number) => {
+    lookupAbortRef.current?.abort();
+    const controller = new AbortController();
+    lookupAbortRef.current = controller;
+
     setResolving(true);
     try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
-          nextLat
-        )}&lon=${encodeURIComponent(nextLng)}`,
-        { headers: { Accept: 'application/json' } }
-      );
-      if (res.ok) {
-        const json = await res.json();
-        const parsed = parseNominatimReverseResponse(json);
-        if (parsed) {
-          setResolvedLabel(parsed.address || parsed.displayName);
-          setResolvedCity(parsed.city || '');
-        }
+      const parsed = await reverseGeocodeLocation(nextLat, nextLng, controller.signal);
+      if (controller.signal.aborted) return;
+      if (parsed) {
+        setResolvedLabel(parsed.address || parsed.displayName);
+        setResolvedCity(parsed.city || '');
       }
-    } catch {} finally {
-      setResolving(false);
+    } catch {
+      // Non-fatal fallback
+    } finally {
+      if (!controller.signal.aborted) {
+        setResolving(false);
+      }
     }
   };
 
@@ -115,7 +123,7 @@ export default function LocationPickerModal({ isOpen, onClose }: LocationPickerM
       <div className="w-full max-w-xl rounded-t-3xl sm:rounded-3xl bg-white border border-[#E7E1DA] shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#F2EEE8]">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-[#FFF1EC] flex items-center justify-center text-[#D33401]">
+            <div className="w-9 h-9 rounded-xl bg-[#FFF4EC] flex items-center justify-center text-[#E85D04]">
               <MapPin className="w-4.5 h-4.5" />
             </div>
             <div>
@@ -175,13 +183,13 @@ export default function LocationPickerModal({ isOpen, onClose }: LocationPickerM
                       }}
                       className={`shrink-0 max-w-[230px] rounded-xl border px-3 py-2 text-left flex items-center gap-2 transition-colors cursor-pointer ${
                         isActive
-                          ? 'border-[#D33401] bg-[#FFF7F4]'
+                          ? 'border-[#E85D04] bg-[#FFF7F4]'
                           : 'border-[#EAE5DC] bg-[#FAF7F2] hover:bg-white'
                       }`}
                     >
                       <AddrIcon
                         className={`w-3.5 h-3.5 shrink-0 ${
-                          isActive ? 'text-[#D33401]' : 'text-[#52525B]'
+                          isActive ? 'text-[#E85D04]' : 'text-[#52525B]'
                         }`}
                       />
                       <div className="min-w-0">
@@ -231,9 +239,9 @@ export default function LocationPickerModal({ isOpen, onClose }: LocationPickerM
 
           <div className="rounded-xl border border-[#EAE5DC] bg-[#FAF7F2] px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-[#334155]">
             {resolving ? (
-              <Loader2 className="w-4 h-4 animate-spin text-[#D33401] shrink-0" />
+              <Loader2 className="w-4 h-4 animate-spin text-[#E85D04] shrink-0" />
             ) : (
-              <Navigation className="w-4 h-4 text-[#D33401] shrink-0" />
+              <Navigation className="w-4 h-4 text-[#E85D04] shrink-0" />
             )}
             <span className="font-semibold truncate">
               {resolving
@@ -262,7 +270,7 @@ export default function LocationPickerModal({ isOpen, onClose }: LocationPickerM
                 showToast('Delivery location updated!', 'success');
                 onClose();
               }}
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-xs font-extrabold text-white shadow-sm cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#E85D04] hover:bg-[#D94E04] text-xs font-extrabold text-white shadow-sm cursor-pointer"
             >
               <Check className="w-4 h-4" />
               <span>Confirm Location</span>

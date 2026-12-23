@@ -27,14 +27,14 @@ export default function MarketplaceFooter({
           <div className="lg:col-span-5 space-y-3">
             <Link
               to="/"
-              className="inline-flex items-center gap-2.5 group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D33401] rounded-xl"
+              className="inline-flex items-center gap-2.5 group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E85D04] rounded-xl"
             >
-              <div className="w-9 h-9 rounded-xl bg-[#D33401] flex items-center justify-center text-white shadow-sm">
+              <div className="w-9 h-9 rounded-xl bg-[#E85D04] flex items-center justify-center text-white shadow-sm">
                 <UtensilsCrossed className="w-4.5 h-4.5" />
               </div>
               <div>
                 <div className="font-display text-xl font-bold tracking-tight text-[#18181B] leading-none">
-                  Menza<span className="text-[#D33401]">Order</span>
+                  Menza<span className="text-[#E85D04]">Order</span>
                 </div>
                 <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-stone-500 mt-0.5">
                   Direct Restaurant Marketplace &amp; POS
@@ -50,7 +50,7 @@ export default function MarketplaceFooter({
               <button
                 type="button"
                 onClick={onOpenScanner}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FFF1EC] hover:bg-[#ffe4da] border border-[#FFD8CB] text-[#D33401] text-xs font-extrabold cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FFF4EC] hover:bg-[#ffe4da] border border-[#FFD8CB] text-[#E85D04] text-xs font-extrabold cursor-pointer transition-colors"
               >
                 <QrCode className="w-3.5 h-3.5" />
                 <span>Scan Table QR</span>
@@ -62,7 +62,7 @@ export default function MarketplaceFooter({
                   onClick={onOpenLocationPicker}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FAF7F2] hover:bg-stone-100 border border-[#E7E1DA] text-[#18181B] text-xs font-bold cursor-pointer transition-colors max-w-[220px]"
                 >
-                  <MapPin className="w-3.5 h-3.5 text-[#D33401] shrink-0" />
+                  <MapPin className="w-3.5 h-3.5 text-[#E85D04] shrink-0" />
                   <span className="truncate">{locationLabel || 'Set Delivery Area'}</span>
                 </button>
               )}
@@ -76,21 +76,21 @@ export default function MarketplaceFooter({
             </h3>
             <ul className="space-y-2 text-xs font-bold text-[#18181B]">
               <li>
-                <Link to="/" className="hover:text-[#D33401] transition-colors">
+                <Link to="/" className="hover:text-[#E85D04] transition-colors">
                   Nearby Kitchens
                 </Link>
               </li>
               <li>
                 <Link
                   to="/search"
-                  className="inline-flex items-center gap-1.5 hover:text-[#D33401] transition-colors"
+                  className="inline-flex items-center gap-1.5 hover:text-[#E85D04] transition-colors"
                 >
                   <Search className="w-3.5 h-3.5 text-stone-400" />
                   <span>Search Dishes &amp; Stores</span>
                 </Link>
               </li>
               <li>
-                <Link to="/orders" className="hover:text-[#D33401] transition-colors">
+                <Link to="/orders" className="hover:text-[#E85D04] transition-colors">
                   Track Active Orders
                 </Link>
               </li>
@@ -104,17 +104,17 @@ export default function MarketplaceFooter({
             </h3>
             <ul className="space-y-2 text-xs font-bold text-[#18181B]">
               <li>
-                <Link to="/profile" className="hover:text-[#D33401] transition-colors">
+                <Link to="/profile" className="hover:text-[#E85D04] transition-colors">
                   Your Profile
                 </Link>
               </li>
               <li>
-                <Link to="/addresses" className="hover:text-[#D33401] transition-colors">
+                <Link to="/addresses" className="hover:text-[#E85D04] transition-colors">
                   Saved Addresses
                 </Link>
               </li>
               <li>
-                <Link to="/signin" className="hover:text-[#D33401] transition-colors">
+                <Link to="/signin" className="hover:text-[#E85D04] transition-colors">
                   Mobile OTP Sign In
                 </Link>
               </li>
@@ -128,7 +128,7 @@ export default function MarketplaceFooter({
             </h3>
             <ul className="space-y-2 text-xs font-bold text-[#18181B]">
               <li>
-                <Link to="/staff" className="hover:text-[#D33401] transition-colors">
+                <Link to="/staff" className="hover:text-[#E85D04] transition-colors">
                   Staff POS &amp; KDS Login
                 </Link>
               </li>
@@ -136,7 +136,7 @@ export default function MarketplaceFooter({
                 <button
                   type="button"
                   onClick={onOpenScanner}
-                  className="hover:text-[#D33401] transition-colors cursor-pointer text-left font-bold"
+                  className="hover:text-[#E85D04] transition-colors cursor-pointer text-left font-bold"
                 >
                   Verify Table QR Code
                 </button>
@@ -150,7 +150,12 @@ export default function MarketplaceFooter({
 
         <div className="mt-8 pt-5 border-t border-[#EFEAE1] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] font-semibold text-stone-500">
           <span>&copy; {new Date().getFullYear()} MenzaOrder. Direct Restaurant Commerce.</span>
-          <span>Built with Source Serif 4 &amp; Hanken Grotesk · Real-Time Kitchen Sync</span>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-stone-700 font-bold">
+            <Link to="/privacy" className="hover:text-[#E85D04]">Privacy Policy</Link>
+            <Link to="/terms" className="hover:text-[#E85D04]">Terms</Link>
+            <Link to="/refund-policy" className="hover:text-[#E85D04]">Refund Policy</Link>
+            <Link to="/delete-account" className="hover:text-[#E85D04]">Delete Account</Link>
+          </div>
         </div>
       </div>
     </footer>

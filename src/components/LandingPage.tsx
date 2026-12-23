@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { Suspense, lazy, useEffect, useState, useCallback } from 'react';
 import {
   QrCode,
   Utensils,
@@ -21,10 +21,15 @@ import {
   Sparkles,
 } from 'lucide-react';
 import * as api from '../services/api';
-import { NearbyCuisineOption, NearbyRestaurantCard } from '../types';
+import { NearbyDishMatch } from '../types';
+import { useMarketplace } from '../context/MarketplaceContext';
+import { usePaginatedNearbyDiscovery } from '../hooks/usePaginatedNearbyDiscovery';
 import { readClipboardTextSafe, requestHostLocationPermission } from '../utils/platformBridge';
-import ExploreMapSearch from './ExploreMapSearch';
+import DishSearchResultsGroup, { buildMatchedDishCartArgs } from './DishSearchResultsGroup';
 import RestaurantCard, { cleanImageUrl } from './RestaurantCard';
+import ServerPaginationBar from './ServerPaginationBar';
+
+const ExploreMapSearch = lazy(() => import('./ExploreMapSearch'));
 import LiveOrderBanner from './landing/LiveOrderBanner';
 import LandingHeroSection, { HERO_MODE_CONFIG, OrderModeKey } from './landing/LandingHeroSection';
 import CuisineDiscoverySection from './landing/CuisineDiscoverySection';
@@ -67,6 +72,7 @@ export default function LandingPage({
   onModeChange,
   externalCoords,
 }: LandingPageProps) {
+  const { cartItems, requestAddToCart, updateCartItemQuantity, showToast } = useMarketplace();
   const [selectedMode, setSelectedMode] = useState<OrderModeKey>(initialMode);
   const [linkInput, setLinkInput] = useState('');
   const [linkError, setLinkError] = useState('');
@@ -95,10 +101,7 @@ export default function LandingPage({
   const [onlyFastPrep, setOnlyFastPrep] = useState(false);
   const [sortBy, setSortBy] = useState<SortOption>('recommended');
 
-  const [nearbyList, setNearbyList] = useState<NearbyRestaurantCard[]>([]);
-  const [availableCuisines, setAvailableCuisines] = useState<NearbyCuisineOption[]>([]);
-  const [nearbyError, setNearbyError] = useState(false);
-  const [loadingNearby, setLoadingNearby] = useState(true);
+  const [searchResultTab, setSearchResultTab] = useState<'dishes' | 'restaurants'>('dishes');
   const [refreshTick, setRefreshTick] = useState(0);
   const [recentRestaurants, setRecentRestaurants] = useState<any[]>(() => api.getRecentRestaurants());
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
@@ -255,58 +258,54 @@ export default function LandingPage({
 
   const effectiveSortBy: SortOption = sortBy === 'nearest' && !coords ? 'recommended' : sortBy;
 
-  // Fetch nearby restaurants whenever server-side filters, sort order, or location change
-  useEffect(() => {
-    let active = true;
-    setLoadingNearby(true);
-    setNearbyError(false);
-    api
-      .getNearbyRestaurants({
-        lat: coords?.lat ?? null,
-        lng: coords?.lng ?? null,
-        radiusKm: 15,
-        dietary: dietaryFilter,
-        mode: serviceFilter,
-        q: debouncedQuery,
-        minRating: onlyTopRated ? 4 : null,
-        freeDelivery: onlyFreeDelivery,
-        maxPrepMinutes: onlyFastPrep ? 20 : null,
-        sortBy: effectiveSortBy,
-        page: 1,
-        pageSize: 50,
-      })
-      .then((res: any) => {
-        if (!active) return;
-        const list = Array.isArray(res?.items) ? res.items : [];
-        const cuisines = Array.isArray(res?.availableCuisines) ? res.availableCuisines : [];
-        setNearbyList(list);
-        setAvailableCuisines(cuisines);
-      })
-      .catch(() => {
-        if (active) {
-          setNearbyList([]);
-          setAvailableCuisines([]);
-          setNearbyError(true);
-        }
-      })
-      .finally(() => {
-        if (active) setLoadingNearby(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [
-    coords?.lat,
-    coords?.lng,
-    dietaryFilter,
-    serviceFilter,
-    debouncedQuery,
-    onlyTopRated,
-    onlyFreeDelivery,
-    onlyFastPrep,
-    effectiveSortBy,
+  const {
+    restaurants: nearbyList,
+    availableCuisines,
+    matchedDishes,
+    page: nearbyPage,
+    totalCount: nearbyTotalCount,
+    totalPages: nearbyTotalPages,
+    hasMore: hasMoreRestaurants,
+    loading: loadingNearby,
+    loadingMore: loadingMoreNearby,
+    error: nearbyError,
+    loadMore: handleLoadMoreRestaurants,
+  } = usePaginatedNearbyDiscovery({
+    lat: coords?.lat ?? null,
+    lng: coords?.lng ?? null,
+    radiusKm: 15,
+    dietary: dietaryFilter,
+    mode: serviceFilter,
+    q: debouncedQuery,
+    minRating: onlyTopRated ? 4 : null,
+    freeDelivery: onlyFreeDelivery,
+    maxPrepMinutes: onlyFastPrep ? 20 : null,
+    sortBy: effectiveSortBy,
+    pageSize: 12,
     refreshTick,
-  ]);
+  });
+
+  useEffect(() => {
+    if (!loadingNearby && debouncedQuery.length >= 2) {
+      setSearchResultTab(matchedDishes.length > 0 ? 'dishes' : 'restaurants');
+    }
+  }, [debouncedQuery, matchedDishes.length, loadingNearby]);
+
+  const handleAddMatchedDish = useCallback(
+    async (dish: NearbyDishMatch) => {
+      const { item, opts } = buildMatchedDishCartArgs(dish);
+      const added = await requestAddToCart(item, opts);
+      if (added) {
+        showToast(`Added ${dish.itemName} from ${dish.restaurantName}`, 'success');
+      }
+      return added;
+    },
+    [requestAddToCart, showToast]
+  );
+
+  const isDishSearchActive = debouncedQuery.length >= 2;
+  const showDishesView =
+    !showMapSearch && isDishSearchActive && searchResultTab === 'dishes' && matchedDishes.length > 0;
 
   const visibleRestaurants = nearbyList;
 
@@ -327,13 +326,6 @@ export default function LandingPage({
     setOnlyFreeDelivery(false);
     setOnlyFastPrep(false);
     setSortBy('recommended');
-  };
-
-  const handleApplyQuickPerk = (perk: 'free_delivery' | 'top_rated' | 'fast_prep') => {
-    if (perk === 'free_delivery') setOnlyFreeDelivery(true);
-    if (perk === 'top_rated') setOnlyTopRated(true);
-    if (perk === 'fast_prep') setOnlyFastPrep(true);
-    scrollToExplore();
   };
 
   const handleOpenRestaurant = async (encRestId: string) => {
@@ -402,7 +394,7 @@ export default function LandingPage({
               </div>
               <div className="min-w-0">
                 <span className="font-display text-xl font-bold tracking-tight text-[#18181B] block leading-none truncate">
-                  Menza<span className="text-[#D33401]">Order</span>
+                  Menza<span className="text-[#E85D04]">Order</span>
                 </span>
                 <span className="hidden sm:block text-[9.5px] font-bold text-stone-500 tracking-[0.14em] uppercase mt-1">
                   Direct Dining &amp; Delivery
@@ -417,7 +409,7 @@ export default function LandingPage({
                   onClick={handleDisconnectGps}
                   title="Reset current GPS"
                   aria-label={`Reset ${coords.label}`}
-                  className="group flex items-center gap-1.5 px-3 py-1.5 rounded-full border bg-[#FFF1EC] hover:bg-red-50 border-[#FFD8CB] hover:border-red-200 text-[#D33401] hover:text-red-700 text-xs font-bold transition-all cursor-pointer"
+                  className="group flex items-center gap-1.5 px-3 py-1.5 rounded-full border bg-[#FFF4EC] hover:bg-red-50 border-[#FFD8CB] hover:border-red-200 text-[#E85D04] hover:text-red-700 text-xs font-bold transition-all cursor-pointer"
                 >
                   <span className="w-2 h-2 rounded-full bg-emerald-500 group-hover:bg-red-500 shrink-0 transition-colors" />
                   <span className="max-w-[115px] truncate">{coords.label}</span>
@@ -435,7 +427,7 @@ export default function LandingPage({
                   {detectingGps ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                   ) : (
-                    <MapPin className="w-3.5 h-3.5 text-[#D33401] shrink-0" />
+                    <MapPin className="w-3.5 h-3.5 text-[#E85D04] shrink-0" />
                   )}
                   <span className="max-w-[120px] truncate">
                     {detectingGps ? 'Locating...' : 'Detect GPS'}
@@ -503,22 +495,22 @@ export default function LandingPage({
         />
       </div>
 
-      {/* Main Luxury Marketplace Flow */}
-      <main className="flex-1 w-full max-w-[1320px] mx-auto px-4 sm:px-6 pt-7 sm:pt-10 pb-6 flex flex-col gap-9 sm:gap-12">
+      {/* Main Marketplace Flow (extra mobile bottom padding for MobileBottomDock) */}
+      <main className="flex-1 w-full max-w-[1320px] mx-auto px-4 sm:px-6 pt-5 sm:pt-10 pb-24 md:pb-6 flex flex-col gap-6 sm:gap-11">
         {/* Recently Visited ("Order Again") Strip */}
         {recentRestaurants.length > 0 && (
-          <section aria-label="Order again from recently visited kitchens" className="flex flex-col gap-3.5">
+          <section aria-label="Order again from recently visited kitchens" className="flex flex-col gap-3">
             <div className="flex items-end justify-between px-0.5">
               <div>
-                <span className="text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#D33401]">
+                <span className="hidden sm:block text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#E85D04]">
                   Pick Up Where You Left Off
                 </span>
-                <h2 className="font-display text-xl sm:text-2xl font-bold text-[#18181B] tracking-[-0.02em] mt-0.5">
+                <h2 className="font-display text-lg sm:text-2xl font-bold text-[#18181B] tracking-[-0.02em] sm:mt-0.5">
                   Order Again
                 </h2>
               </div>
             </div>
-            <div className="flex items-stretch gap-3.5 overflow-x-auto pb-1.5 no-scrollbar">
+            <div className="flex items-stretch gap-3 sm:gap-3.5 overflow-x-auto pb-1.5 no-scrollbar">
               {recentRestaurants.map((rec: any, recIdx: number) => {
                 const recKey = `rec-${rec.encryptedRestaurantId || rec.restaurantId || recIdx}`;
                 const rawRecLogo =
@@ -534,7 +526,7 @@ export default function LandingPage({
                     key={rec.encryptedRestaurantId || rec.restaurantId || recIdx}
                     type="button"
                     onClick={() => handleOpenRestaurant(rec.encryptedRestaurantId)}
-                    className="group min-w-[235px] max-w-[270px] bg-white hover:border-[#D33401]/50 hover:shadow-[0_12px_28px_-10px_rgba(211,52,1,0.22)] border border-[#E7E1DA] rounded-2xl p-3 flex items-center gap-3 text-left shrink-0 transition-all duration-200 cursor-pointer shadow-2xs"
+                    className="group min-w-[205px] sm:min-w-[235px] max-w-[255px] bg-white hover:border-[#E85D04]/50 hover:shadow-[0_12px_28px_-10px_rgba(232,93,4,0.22)] border border-[#E7E1DA] rounded-2xl p-2.5 sm:p-3 flex items-center gap-2.5 sm:gap-3 text-left shrink-0 transition-all duration-200 cursor-pointer shadow-2xs"
                   >
                     <div className="w-12 h-12 rounded-xl bg-[#FFF4EF] border border-[#FFD8CB]/70 overflow-hidden flex items-center justify-center shrink-0">
                       <img
@@ -551,14 +543,14 @@ export default function LandingPage({
                       />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="font-display text-[14.5px] font-bold text-[#18181B] group-hover:text-[#D33401] transition-colors truncate">
+                      <p className="font-display text-[14.5px] font-bold text-[#18181B] group-hover:text-[#E85D04] transition-colors truncate">
                         {rec.restaurantName}
                       </p>
                       <p className="text-[11.5px] text-stone-500 truncate mt-0.5">
                         {rec.city || (rec.isDeliveryEnabled ? 'Delivery & Dine-In' : 'Dine-In')}
                       </p>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-stone-400 group-hover:text-[#D33401] group-hover:translate-x-0.5 transition-all shrink-0" />
+                    <ChevronRight className="w-4 h-4 text-stone-400 group-hover:text-[#E85D04] group-hover:translate-x-0.5 transition-all shrink-0" />
                   </button>
                 );
               })}
@@ -584,40 +576,39 @@ export default function LandingPage({
           restaurants={nearbyList}
           loading={loadingNearby}
           onOpenRestaurant={handleOpenRestaurant}
-          onApplyQuickPerk={handleApplyQuickPerk}
         />
 
         {/* Restaurant Discovery: Search, Filters, Sorting & Interactive Map */}
-        <section id="explore-restaurants-section" className="flex flex-col gap-5 scroll-mt-24">
-          <div className="flex flex-wrap items-center justify-between gap-3 px-0.5">
-            <div>
-              <span className="text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#D33401]">
+        <section id="explore-restaurants-section" className="flex flex-col gap-3.5 sm:gap-5 scroll-mt-20">
+          <div className="flex items-center justify-between gap-3 px-0.5">
+            <div className="min-w-0">
+              <span className="hidden sm:block text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#E85D04]">
                 {coords ? 'GPS Discovery Feed' : 'Curated Partner Directory'}
               </span>
-              <div className="flex items-center gap-2.5 flex-wrap mt-0.5">
-                <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#18181B] tracking-[-0.025em]">
-                  {coords ? 'Restaurants Near You' : 'Explore Kitchens & Tables'}
+              <div className="flex items-center gap-2 flex-wrap sm:mt-0.5">
+                <h2 className="font-display text-lg sm:text-3xl font-bold text-[#18181B] tracking-[-0.025em]">
+                  {coords ? 'Restaurants Near You' : 'Explore Kitchens'}
                 </h2>
-                {!loadingNearby && visibleRestaurants.length > 0 && (
-                  <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#E7E1DA] text-[11px] font-extrabold text-stone-600 shadow-2xs">
-                    {visibleRestaurants.length}
+                {!loadingNearby && (nearbyTotalCount > 0 || visibleRestaurants.length > 0) && (
+                  <span className="px-2 py-0.5 rounded-full bg-white border border-[#E7E1DA] text-[11px] font-extrabold text-stone-600 shadow-2xs">
+                    {nearbyTotalCount || visibleRestaurants.length}
                   </span>
                 )}
               </div>
-              <p className="text-xs sm:text-[13px] text-stone-500 mt-1">
+              <p className="hidden sm:block text-[13px] text-stone-500 mt-1">
                 {coords
                   ? `Showing kitchens near ${coords.label}`
                   : 'Enable GPS or open Map view to see live distances & delivery zones'}
               </p>
             </div>
 
-            <div className="flex items-center gap-2.5 flex-wrap">
+            <div className="flex items-center gap-2 shrink-0">
               {coords ? (
                 <button
                   type="button"
                   onClick={handleDisconnectGps}
                   title="Clear active GPS coordinates"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FFF1EC] hover:bg-red-50 border border-[#FFD8CB] text-[#D33401] hover:text-red-700 text-xs font-bold transition-colors cursor-pointer max-w-[200px]"
+                  className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FFF4EC] hover:bg-red-50 border border-[#FFD8CB] text-[#E85D04] hover:text-red-700 text-xs font-bold transition-colors cursor-pointer max-w-[200px]"
                 >
                   <MapPin className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">{coords.label}</span>
@@ -628,12 +619,12 @@ export default function LandingPage({
                   type="button"
                   onClick={handleDetectLocation}
                   disabled={detectingGps}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-stone-50 border border-[#E7E1DA] text-stone-700 text-xs font-bold transition-colors cursor-pointer"
+                  className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-stone-50 border border-[#E7E1DA] text-stone-700 text-xs font-bold transition-colors cursor-pointer"
                 >
                   {detectingGps ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D33401]" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E85D04]" />
                   ) : (
-                    <MapPin className="w-3.5 h-3.5 text-[#D33401]" />
+                    <MapPin className="w-3.5 h-3.5 text-[#E85D04]" />
                   )}
                   <span>{detectingGps ? 'Locating...' : 'Use GPS'}</span>
                 </button>
@@ -644,7 +635,7 @@ export default function LandingPage({
                 <button
                   type="button"
                   onClick={() => setShowMapSearch(false)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                  className={`inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
                     !showMapSearch
                       ? 'bg-[#18181B] text-white shadow-xs'
                       : 'text-stone-600 hover:text-[#18181B]'
@@ -656,9 +647,9 @@ export default function LandingPage({
                 <button
                   type="button"
                   onClick={() => setShowMapSearch(true)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                  className={`inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
                     showMapSearch
-                      ? 'bg-[#D33401] text-white shadow-xs'
+                      ? 'bg-[#E85D04] text-white shadow-xs'
                       : 'text-stone-600 hover:text-[#18181B]'
                   }`}
                 >
@@ -670,8 +661,8 @@ export default function LandingPage({
           </div>
 
           {/* Unified Sleek Search + Smart Filter & Sort Toolbar */}
-          <div className="bg-white rounded-2xl border border-[#E7E1DA] p-3 sm:p-4 shadow-[0_4px_20px_-8px_rgba(24,24,27,0.06)] flex flex-col gap-3">
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+          <div className="bg-white rounded-2xl border border-[#E7E1DA] p-2.5 sm:p-4 shadow-[0_4px_20px_-8px_rgba(24,24,27,0.06)] flex flex-col gap-2.5 sm:gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
               {/* Search Box */}
               <div className="relative flex-1 flex items-center min-w-0">
                 <Search className="w-4 h-4 text-stone-400 absolute left-3.5 pointer-events-none" />
@@ -679,9 +670,9 @@ export default function LandingPage({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filter nearby kitchens by name, dish, cuisine, or area..."
+                  placeholder="Search restaurants, dishes, or cuisines..."
                   aria-label="Filter nearby kitchens"
-                  className="w-full h-11 pl-10 pr-9 rounded-xl bg-[#FAF7F2] border border-[#E5DFD5] text-base sm:text-sm font-medium text-[#18181B] placeholder:text-stone-400 focus:border-[#D33401] focus:bg-white transition-colors outline-none"
+                  className="w-full h-11 pl-10 pr-9 rounded-xl bg-[#FAF7F2] border border-[#E5DFD5] text-base sm:text-sm font-medium text-[#18181B] placeholder:text-stone-400 focus:border-[#E85D04] focus:bg-white transition-colors outline-none"
                 />
                 {searchQuery.length > 0 && (
                   <button
@@ -695,8 +686,8 @@ export default function LandingPage({
                 )}
               </div>
 
-              {/* Sort + Refresh Controls */}
-              <div className="flex items-center gap-2 shrink-0">
+              {/* Desktop Sort + Refresh Controls (on mobile, Sort sits inline with filter pills) */}
+              <div className="hidden sm:flex items-center gap-2 shrink-0">
                 <label htmlFor="landing-sort-select" className="sr-only">
                   Sort restaurants
                 </label>
@@ -704,7 +695,7 @@ export default function LandingPage({
                   id="landing-sort-select"
                   value={effectiveSortBy}
                   onChange={(e) => setSortBy(e.target.value as SortOption)}
-                  className="h-11 px-3.5 rounded-xl bg-[#FAF7F2] border border-[#E5DFD5] text-xs font-extrabold text-[#18181B] outline-none focus:border-[#D33401] cursor-pointer flex-1 sm:flex-initial"
+                  className="h-11 px-3.5 rounded-xl bg-[#FAF7F2] border border-[#E5DFD5] text-xs font-extrabold text-[#18181B] outline-none focus:border-[#E85D04] cursor-pointer"
                 >
                   <option value="recommended">Sort: Recommended</option>
                   {coords && <option value="nearest">Nearest First</option>}
@@ -720,13 +711,25 @@ export default function LandingPage({
                   title="Refresh restaurants"
                   className="w-11 h-11 rounded-xl bg-[#FAF7F2] hover:bg-stone-100 border border-[#E5DFD5] text-stone-700 flex items-center justify-center shrink-0 cursor-pointer transition-colors disabled:opacity-60"
                 >
-                  <RefreshCw className={`w-4 h-4 ${loadingNearby ? 'animate-spin text-[#D33401]' : ''}`} />
+                  <RefreshCw className={`w-4 h-4 ${loadingNearby ? 'animate-spin text-[#E85D04]' : ''}`} />
                 </button>
               </div>
             </div>
 
-            {/* Unified Horizontal Pills: Dietary + Service Mode + Server-Side Quick Filters */}
+            {/* Unified Horizontal Pills: Inline Mobile Sort + Dietary + Service Mode + Quick Perks */}
             <div className="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar">
+              <select
+                aria-label="Sort restaurants on mobile"
+                value={effectiveSortBy}
+                onChange={(e) => setSortBy(e.target.value as SortOption)}
+                className="sm:hidden h-10 px-3 rounded-full bg-[#FAF7F2] border border-[#E5DFD5] text-xs font-extrabold text-[#18181B] outline-none shrink-0 cursor-pointer"
+              >
+                <option value="recommended">Sort</option>
+                {coords && <option value="nearest">Nearest</option>}
+                <option value="rating">Top Rated</option>
+                <option value="fastest">Fastest</option>
+              </select>
+
               {(
                 [
                   { id: 'all', label: 'All Food' },
@@ -740,7 +743,7 @@ export default function LandingPage({
                     key={f.id}
                     type="button"
                     onClick={() => setDietaryFilter(f.id)}
-                    className={`h-8.5 px-3 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
+                    className={`h-10 sm:h-9 px-3.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
                       active
                         ? f.id === 'veg'
                           ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
@@ -778,7 +781,7 @@ export default function LandingPage({
               <button
                 type="button"
                 onClick={() => setServiceFilter(serviceFilter === 'delivery' ? 'all' : 'delivery')}
-                className={`h-8.5 px-3 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
+                className={`h-10 sm:h-9 px-3.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
                   serviceFilter === 'delivery'
                     ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
                     : 'bg-[#FAF7F2] text-stone-700 border-[#E5DFD5] hover:bg-stone-100'
@@ -791,9 +794,9 @@ export default function LandingPage({
               <button
                 type="button"
                 onClick={() => setServiceFilter(serviceFilter === 'dinein' ? 'all' : 'dinein')}
-                className={`h-8.5 px-3 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
+                className={`h-10 sm:h-9 px-3.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
                   serviceFilter === 'dinein'
-                    ? 'bg-[#D33401] text-white border-[#D33401] shadow-2xs'
+                    ? 'bg-[#E85D04] text-white border-[#E85D04] shadow-2xs'
                     : 'bg-[#FAF7F2] text-stone-700 border-[#E5DFD5] hover:bg-stone-100'
                 }`}
               >
@@ -804,7 +807,7 @@ export default function LandingPage({
               <button
                 type="button"
                 onClick={() => setServiceFilter(serviceFilter === 'pickup' ? 'all' : 'pickup')}
-                className={`h-8.5 px-3 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
+                className={`h-10 sm:h-9 px-3.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
                   serviceFilter === 'pickup'
                     ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
                     : 'bg-[#FAF7F2] text-stone-700 border-[#E5DFD5] hover:bg-stone-100'
@@ -819,7 +822,7 @@ export default function LandingPage({
               <button
                 type="button"
                 onClick={() => setOnlyTopRated((p) => !p)}
-                className={`h-8.5 px-3 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
+                className={`h-10 sm:h-9 px-3.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
                   onlyTopRated
                     ? 'bg-amber-500 text-white border-amber-500 shadow-2xs'
                     : 'bg-[#FAF7F2] text-stone-700 border-[#E5DFD5] hover:bg-stone-100'
@@ -832,7 +835,7 @@ export default function LandingPage({
               <button
                 type="button"
                 onClick={() => setOnlyFreeDelivery((p) => !p)}
-                className={`h-8.5 px-3 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
+                className={`h-10 sm:h-9 px-3.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
                   onlyFreeDelivery
                     ? 'bg-emerald-700 text-white border-emerald-700 shadow-2xs'
                     : 'bg-[#FAF7F2] text-stone-700 border-[#E5DFD5] hover:bg-stone-100'
@@ -845,7 +848,7 @@ export default function LandingPage({
               <button
                 type="button"
                 onClick={() => setOnlyFastPrep((p) => !p)}
-                className={`h-8.5 px-3 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
+                className={`h-10 sm:h-9 px-3.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
                   onlyFastPrep
                     ? 'bg-[#18181B] text-white border-[#18181B] shadow-2xs'
                     : 'bg-[#FAF7F2] text-stone-700 border-[#E5DFD5] hover:bg-stone-100'
@@ -859,7 +862,7 @@ export default function LandingPage({
                 <button
                   type="button"
                   onClick={resetAllFilters}
-                  className="h-8.5 px-3 rounded-full text-xs font-bold text-[#D33401] hover:bg-[#FFF1EC] shrink-0 cursor-pointer transition-colors"
+                  className="h-10 sm:h-9 px-3.5 rounded-full text-xs font-bold text-[#E85D04] hover:bg-[#FFF4EC] shrink-0 cursor-pointer transition-colors"
                 >
                   Reset
                 </button>
@@ -873,20 +876,65 @@ export default function LandingPage({
             )}
           </div>
 
-          {/* Interactive User-to-Restaurant Map Panel */}
+          {/* Interactive User-to-Restaurant Map Panel (lazy-loaded on demand) */}
           {showMapSearch && (
-            <ExploreMapSearch
-              coords={coords}
-              restaurants={visibleRestaurants}
-              loadingRestaurants={loadingNearby}
-              onSelectMapLocation={handleSelectMapLocation}
-              onSelectRestaurant={handleOpenRestaurant}
-              onClose={() => setShowMapSearch(false)}
-            />
+            <Suspense fallback={<div className="h-72 rounded-3xl border border-[#E7E1DA] menza-shimmer" />}>
+              <ExploreMapSearch
+                coords={coords}
+                restaurants={visibleRestaurants}
+                loadingRestaurants={loadingNearby}
+                onSelectMapLocation={handleSelectMapLocation}
+                onSelectRestaurant={handleOpenRestaurant}
+                onClose={() => setShowMapSearch(false)}
+              />
+            </Suspense>
           )}
 
-          {/* Responsive Restaurant Grid: 1 col (<640px), 2 col (Tablet sm/md), 3 col (Desktop lg/xl), 4 col (Wide 2xl) */}
-          {loadingNearby ? (
+          {/* Dishes vs Restaurants Switcher when searching */}
+          {!showMapSearch && isDishSearchActive && (matchedDishes.length > 0 || visibleRestaurants.length > 0) && (
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="inline-flex items-center p-1 rounded-2xl bg-white border border-[#E7E1DA] shadow-2xs">
+                <button
+                  type="button"
+                  onClick={() => setSearchResultTab('dishes')}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                    searchResultTab === 'dishes' && matchedDishes.length > 0
+                      ? 'bg-[#E85D04] text-white shadow-xs'
+                      : 'text-stone-600 hover:text-[#18181B]'
+                  }`}
+                >
+                  Dishes ({matchedDishes.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSearchResultTab('restaurants')}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                    searchResultTab === 'restaurants' || matchedDishes.length === 0
+                      ? 'bg-[#18181B] text-white shadow-xs'
+                      : 'text-stone-600 hover:text-[#18181B]'
+                  }`}
+                >
+                  Restaurants ({nearbyTotalCount || visibleRestaurants.length})
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                {loadingNearby && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#747878]">
+                    <Loader2 className="w-3 h-3 animate-spin text-[#E85D04]" />
+                    <span>Updating...</span>
+                  </span>
+                )}
+                {coords && matchedDishes.length > 0 && (
+                  <span className="text-[11px] font-bold text-emerald-700">
+                    Deliverable to {coords.label}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Responsive Dish Results or Restaurant Grid (keep stale results visible during typing/filtering) */}
+          {loadingNearby && visibleRestaurants.length === 0 && matchedDishes.length === 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-5 sm:gap-6">
               {[1, 2, 3, 4, 5, 6].map((idx) => (
                 <div
@@ -902,9 +950,23 @@ export default function LandingPage({
                 </div>
               ))}
             </div>
+          ) : showDishesView ? (
+            <DishSearchResultsGroup
+              dishes={matchedDishes}
+              restaurants={visibleRestaurants}
+              query={debouncedQuery}
+              hasLocation={Boolean(coords)}
+              onRequestLocation={onOpenLocationPicker || handleDetectLocation}
+              onOpenRestaurant={handleOpenRestaurant}
+              onAddDish={handleAddMatchedDish}
+              onUpdateDishQuantity={(dish, nextQty) =>
+                updateCartItemQuantity(dish.itemId, nextQty)
+              }
+              cartItems={cartItems}
+            />
           ) : visibleRestaurants.length === 0 ? (
             <div className="bg-white rounded-3xl border border-[#E7E1DA] p-9 text-center flex flex-col items-center gap-4 shadow-xs">
-              <div className="w-15 h-15 rounded-2xl bg-[#FFF1EC] border border-[#FFD8CB] flex items-center justify-center text-[#D33401]">
+              <div className="w-15 h-15 rounded-2xl bg-[#FFF4EC] border border-[#FFD8CB] flex items-center justify-center text-[#E85D04]">
                 <Store className="w-7 h-7" />
               </div>
               <div>
@@ -944,7 +1006,7 @@ export default function LandingPage({
                 <button
                   type="button"
                   onClick={onOpenScanner}
-                  className="px-4.5 py-2.5 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+                  className="px-4.5 py-2.5 rounded-xl bg-[#E85D04] hover:bg-[#D94E04] text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors"
                 >
                   <QrCode className="w-3.5 h-3.5" />
                   <span>Scan Table QR</span>
@@ -952,35 +1014,49 @@ export default function LandingPage({
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-5 sm:gap-6">
-              {visibleRestaurants.map((rest, idx) => (
-                <RestaurantCard
-                  key={rest.restaurantId || rest.encryptedRestaurantId || idx}
-                  restaurant={rest}
-                  index={idx}
-                  onSelect={handleOpenRestaurant}
-                />
-              ))}
+            <div className="flex flex-col gap-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-5 sm:gap-6">
+                {visibleRestaurants.map((rest, idx) => (
+                  <RestaurantCard
+                    key={rest.restaurantId || rest.encryptedRestaurantId || idx}
+                    restaurant={rest}
+                    index={idx}
+                    onSelect={handleOpenRestaurant}
+                  />
+                ))}
+              </div>
+              <ServerPaginationBar
+                loadedCount={visibleRestaurants.length}
+                totalCount={nearbyTotalCount}
+                page={nearbyPage}
+                totalPages={nearbyTotalPages}
+                hasMore={hasMoreRestaurants}
+                loadingMore={loadingMoreNearby}
+                onLoadMore={handleLoadMoreRestaurants}
+              />
             </div>
           )}
         </section>
 
-        {/* How Menza Works */}
-        <HowMenzaWorksSection
-          onOpenScanner={onOpenScanner}
-          onExploreKitchens={scrollToExplore}
-        />
+        {/* Desktop-Only Editorial Sections (hidden on mobile app screens) */}
+        <div className="hidden md:flex flex-col gap-12">
+          <HowMenzaWorksSection
+            onOpenScanner={onOpenScanner}
+            onExploreKitchens={scrollToExplore}
+          />
 
-        {/* Restaurant Partner Promotion */}
-        <PartnerPromotionSection onExploreKitchens={scrollToExplore} />
+          <PartnerPromotionSection onExploreKitchens={scrollToExplore} />
+        </div>
       </main>
 
-      {/* Professional Marketplace Footer */}
-      <MarketplaceFooter
-        onOpenScanner={onOpenScanner}
-        onOpenLocationPicker={onOpenLocationPicker}
-        locationLabel={coords?.label}
-      />
+      {/* Desktop Marketplace Footer (mobile relies on MobileBottomDock) */}
+      <div className="hidden md:block">
+        <MarketplaceFooter
+          onOpenScanner={onOpenScanner}
+          onOpenLocationPicker={onOpenLocationPicker}
+          locationLabel={coords?.label}
+        />
+      </div>
 
       {/* Standalone Mobile Thumb-Zone Dock (only when rendered outside AppShell's MobileBottomDock) */}
       {!hideTopHeader && (
@@ -991,7 +1067,7 @@ export default function LandingPage({
           <button
             type="button"
             onClick={selectedMode === 'dinein' ? onOpenScanner : scrollToExplore}
-            style={{ backgroundColor: selectedMode === 'dinein' ? '#D33401' : '#18181B' }}
+            style={{ backgroundColor: selectedMode === 'dinein' ? '#E85D04' : '#18181B' }}
             className="w-full h-12 rounded-2xl text-white font-extrabold text-sm flex items-center justify-center gap-2.5 shadow-md active:scale-[0.98] transition-all cursor-pointer"
           >
             {selectedMode === 'dinein' ? <Camera className="w-5 h-5" /> : <ArrowRight className="w-5 h-5" />}

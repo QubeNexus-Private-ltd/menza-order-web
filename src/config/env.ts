@@ -100,6 +100,19 @@ export const ENV = {
   APP_NAME: readEnv('VITE_APP_NAME', 'MenzaOrder'),
 
   /**
+   * Toggle central marketplace discovery landing page (/ and /search).
+   * Keep false in B2B SaaS mode so LandingPage code remains intact without exposing central discovery.
+   */
+  ENABLE_MARKETPLACE_LANDING:
+    readEnv('VITE_ENABLE_MARKETPLACE_LANDING', 'false').toLowerCase() === 'true',
+
+  /**
+   * Toggle B2B SaaS Direct Storefront Billing Mode (Restaurant bills directly; Platform Fee = 0).
+   */
+  DIRECT_SAAS_MODE:
+    readEnv('VITE_DIRECT_SAAS_MODE', 'true').toLowerCase() !== 'false',
+
+  /**
    * Google Maps JavaScript API Key (v=weekly / Places New / Advanced Markers)
    */
   GOOGLE_MAPS_API_KEY: readEnv('VITE_GOOGLE_MAPS_API_KEY', ''),
@@ -114,12 +127,12 @@ export const ENV = {
    * (Overridden dynamically at runtime whenever the backend API returns store/serviceability GST config)
    */
   CHARGE_ECO_FOOD_GST_UNREGISTERED:
-    readEnv('VITE_CHARGE_ECO_FOOD_GST_UNREGISTERED', 'true').toLowerCase() !== 'false',
-  ECO_FOOD_CGST_PCT: readEnvNumber('VITE_ECO_FOOD_CGST_PCT', 2.5),
-  ECO_FOOD_SGST_PCT: readEnvNumber('VITE_ECO_FOOD_SGST_PCT', 2.5),
+    readEnv('VITE_CHARGE_ECO_FOOD_GST_UNREGISTERED', 'false').toLowerCase() === 'true',
+  ECO_FOOD_CGST_PCT: readEnvNumber('VITE_ECO_FOOD_CGST_PCT', 0),
+  ECO_FOOD_SGST_PCT: readEnvNumber('VITE_ECO_FOOD_SGST_PCT', 0),
   DELIVERY_FEE_GST_PCT: readEnvNumber('VITE_DELIVERY_FEE_GST_PCT', 18),
-  PLATFORM_FEE_AMOUNT: readEnvNumber('VITE_PLATFORM_FEE_AMOUNT', 10),
-  PLATFORM_FEE_GST_PCT: readEnvNumber('VITE_PLATFORM_FEE_GST_PCT', 18),
+  PLATFORM_FEE_AMOUNT: readEnvNumber('VITE_PLATFORM_FEE_AMOUNT', 0),
+  PLATFORM_FEE_GST_PCT: readEnvNumber('VITE_PLATFORM_FEE_GST_PCT', 0),
   PLATFORM_LEGAL_NAME: readEnv(
     'VITE_PLATFORM_LEGAL_NAME',
     'Qubenexus Technologies Private Limited'

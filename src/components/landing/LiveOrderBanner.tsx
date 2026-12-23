@@ -21,7 +21,7 @@ export default function LiveOrderBanner({
     <button
       type="button"
       onClick={() => onTrackOrder(orderId)}
-      className="group w-full text-left flex items-center justify-between gap-3 sm:gap-4 bg-[#18181B] hover:bg-[#27272A] text-white rounded-2xl border border-white/10 px-4 py-3 sm:px-5 sm:py-3.5 transition-all cursor-pointer shadow-[0_10px_28px_-10px_rgba(24,24,27,0.38)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D33401]"
+      className="group w-full text-left flex items-center justify-between gap-3 sm:gap-4 bg-[#18181B] hover:bg-[#27272A] text-white rounded-2xl border border-white/10 px-4 py-3 sm:px-5 sm:py-3.5 transition-all cursor-pointer shadow-[0_10px_28px_-10px_rgba(24,24,27,0.38)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E85D04]"
     >
       <div className="flex items-center gap-3 min-w-0">
         <div className="w-10 h-10 rounded-xl bg-emerald-500/18 border border-emerald-400/30 flex items-center justify-center shrink-0">
@@ -34,7 +34,7 @@ export default function LiveOrderBanner({
             {orderStatus ? ` · ${orderStatus}` : ' · In Progress'}
           </p>
           <p className="text-[11px] sm:text-xs text-stone-300 truncate mt-0.5">
-            Track live SignalR kitchen status &amp; open your GST digital bill
+            Live kitchen updates &amp; digital bill
           </p>
         </div>
       </div>

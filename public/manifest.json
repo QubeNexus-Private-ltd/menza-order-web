@@ -1,0 +1,19 @@
+{
+  "name": "MenzaOrder — Direct Dining & Delivery",
+  "short_name": "MenzaOrder",
+  "description": "Scan table QR codes to dine in or order fresh food directly from local restaurants.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FAF7F2",
+  "theme_color": "#FAF7F2",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

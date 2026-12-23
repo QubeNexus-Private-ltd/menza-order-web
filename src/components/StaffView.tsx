@@ -49,7 +49,7 @@ export interface StaffViewProps {
   items?: MenuItem[];
   onUpdateTableStatus?: (tableId: number | string, status: string) => Promise<any> | any;
   onSettleTable?: (tableId: number | string) => Promise<any> | any;
-  onUpdateOrderStatus?: (orderId: number | string, status: string) => Promise<any> | any;
+  onUpdateOrderStatus?: (orderId: number | string, status: string, handoverOtp?: string) => Promise<any> | any;
   onUpdateKitchenStatus?: (orderId: number | string, status: string) => Promise<any> | any;
   onAddItemToOrder: (orderPayload: any, itemId?: any, qty?: any, price?: any) => Promise<any> | any;
   onRefreshData?: () => void;
@@ -111,6 +111,40 @@ export default function StaffView({
   const [staffGuestName, setStaffGuestName] = useState<string>('');
   const [staffGuestMobile, setStaffGuestMobile] = useState<string>('');
   const [staffOrderTypeId, setStaffOrderTypeId] = useState<number>(1);
+
+  // Modal State for Delivery / Takeaway Handover OTP Verification
+  const [handoverModal, setHandoverModal] = useState<{ order: Order; targetStatus: string } | null>(null);
+  const [handoverOtpInput, setHandoverOtpInput] = useState<string>('');
+  const [handoverOtpError, setHandoverOtpError] = useState<string>('');
+  const [handoverSubmitting, setHandoverSubmitting] = useState<boolean>(false);
+
+  const openHandoverVerification = (ord: Order, targetStatus: string) => {
+    setHandoverModal({ order: ord, targetStatus });
+    setHandoverOtpInput('');
+    setHandoverOtpError('');
+  };
+
+  const handleConfirmHandoverOtp = async () => {
+    if (!handoverModal || !onUpdateOrderStatus) return;
+    const cleanOtp = handoverOtpInput.replace(/\D/g, '').trim();
+    if (cleanOtp.length !== 4) {
+      setHandoverOtpError('Enter the customer’s 4-digit handover PIN.');
+      return;
+    }
+    setHandoverSubmitting(true);
+    setHandoverOtpError('');
+    try {
+      await onUpdateOrderStatus(handoverModal.order.id ?? '', handoverModal.targetStatus, cleanOtp);
+      setHandoverModal(null);
+      setHandoverOtpInput('');
+    } catch (err: any) {
+      setHandoverOtpError(
+        err?.response?.data?.message || err?.message || 'Invalid handover OTP. Please check with the customer.'
+      );
+    } finally {
+      setHandoverSubmitting(false);
+    }
+  };
 
   // Handle OTP request
   const handleRequestOtp = async () => {
@@ -539,7 +573,7 @@ export default function StaffView({
 
               {/* Status Filters */}
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterPillsContainer}>
-                {['All', 'Pending', 'Confirmed', 'Preparing', 'Ready', 'Delivered'].map((st) => (
+                {['All', 'Pending', 'Confirmed', 'Preparing', 'Ready', 'OutForDelivery', 'Delivered', 'PickedUp'].map((st) => (
                   <TouchableOpacity
                     key={st}
                     style={[styles.filterPill, orderStatusFilter === st && styles.filterPillActive]}
@@ -667,14 +701,81 @@ export default function StaffView({
                             </TouchableOpacity>
                           )}
 
-                          {ord.orderStatus === 'Ready' && onUpdateOrderStatus && (
-                            <TouchableOpacity
-                              style={styles.statusUpdateBtnServe}
-                              onPress={() => onUpdateOrderStatus(ord.id ?? '', 'Delivered')}
-                            >
-                              <Text style={styles.statusUpdateBtnText}>Serve Table</Text>
-                            </TouchableOpacity>
-                          )}
+                          {(() => {
+                            const isDeliveryOrd =
+                              Number(ord.orderTypeId) === 3 ||
+                              Boolean(ord.isHomeDelivery) ||
+                              String(deliveryType).toLowerCase().includes('delivery');
+                            const isTakeawayOrd =
+                              !isDeliveryOrd &&
+                              (Number(ord.orderTypeId) === 2 ||
+                                String(deliveryType).toLowerCase().includes('takeaway') ||
+                                String(deliveryType).toLowerCase().includes('pickup'));
+
+                            if (ord.orderStatus === 'Ready' && onUpdateOrderStatus) {
+                              if (isDeliveryOrd) {
+                                return (
+                                  <View style={{ flexDirection: 'row', gap: 6 }}>
+                                    <TouchableOpacity
+                                      style={styles.statusUpdateBtnConfirm}
+                                      onPress={() => onUpdateOrderStatus(ord.id ?? '', 'OutForDelivery')}
+                                    >
+                                      <Text style={styles.statusUpdateBtnText}>Out for Delivery</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                      style={styles.statusUpdateBtnServe}
+                                      onPress={() =>
+                                        ord.requiresHandoverOtp !== false && !ord.isHandoverOtpVerified
+                                          ? openHandoverVerification(ord, 'Delivered')
+                                          : onUpdateOrderStatus(ord.id ?? '', 'Delivered')
+                                      }
+                                    >
+                                      <Text style={styles.statusUpdateBtnText}>Verify &amp; Deliver</Text>
+                                    </TouchableOpacity>
+                                  </View>
+                                );
+                              }
+                              if (isTakeawayOrd) {
+                                return (
+                                  <TouchableOpacity
+                                    style={styles.statusUpdateBtnServe}
+                                    onPress={() =>
+                                      ord.requiresHandoverOtp !== false && !ord.isHandoverOtpVerified
+                                        ? openHandoverVerification(ord, 'PickedUp')
+                                        : onUpdateOrderStatus(ord.id ?? '', 'PickedUp')
+                                    }
+                                  >
+                                    <Text style={styles.statusUpdateBtnText}>Verify &amp; Hand Over</Text>
+                                  </TouchableOpacity>
+                                );
+                              }
+                              return (
+                                <TouchableOpacity
+                                  style={styles.statusUpdateBtnServe}
+                                  onPress={() => onUpdateOrderStatus(ord.id ?? '', 'Delivered')}
+                                >
+                                  <Text style={styles.statusUpdateBtnText}>Serve Table</Text>
+                                </TouchableOpacity>
+                              );
+                            }
+
+                            if (ord.orderStatus === 'OutForDelivery' && onUpdateOrderStatus) {
+                              return (
+                                <TouchableOpacity
+                                  style={styles.statusUpdateBtnServe}
+                                  onPress={() =>
+                                    ord.requiresHandoverOtp !== false && !ord.isHandoverOtpVerified
+                                      ? openHandoverVerification(ord, 'Delivered')
+                                      : onUpdateOrderStatus(ord.id ?? '', 'Delivered')
+                                  }
+                                >
+                                  <Text style={styles.statusUpdateBtnText}>Verify &amp; Deliver</Text>
+                                </TouchableOpacity>
+                              );
+                            }
+
+                            return null;
+                          })()}
                         </View>
                       </View>
                     </View>
@@ -1085,6 +1186,75 @@ export default function StaffView({
               >
                 <Text style={styles.cancelPosBtnText}>Close</Text>
               </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+      )}
+
+      {/* Staff Modal: Verify Customer 4-Digit Handover OTP for Delivery & Takeaway */}
+      {handoverModal && (
+        <Modal visible transparent animationType="fade">
+          <View style={styles.modalOverlay}>
+            <View style={[styles.posModalBox, { maxWidth: 380 }]}>
+              <Text style={styles.posModalTitle}>
+                Verify Customer PIN · Order #{handoverModal.order.id}
+              </Text>
+              <Text style={{ fontSize: 12, color: '#475569', marginBottom: 12 }}>
+                Ask {handoverModal.order.name || 'the customer'} for the 4-digit{' '}
+                {handoverModal.targetStatus === 'PickedUp' ? 'Pickup PIN' : 'Delivery PIN'} shown on
+                their order tracker.
+              </Text>
+
+              {handoverOtpError ? (
+                <View style={styles.loginErrorBox}>
+                  <AlertTriangle size={14} color="#ef4444" />
+                  <Text style={styles.loginErrorText}>{handoverOtpError}</Text>
+                </View>
+              ) : null}
+
+              <TextInput
+                style={[
+                  styles.posInput,
+                  {
+                    textAlign: 'center',
+                    fontSize: 22,
+                    fontWeight: '800',
+                    letterSpacing: 8,
+                    marginBottom: 14,
+                  },
+                ] as any}
+                placeholder="0000"
+                placeholderTextColor="#94a3b8"
+                keyboardType="number-pad"
+                maxLength={4}
+                value={handoverOtpInput}
+                onChangeText={(val) => {
+                  setHandoverOtpInput(val.replace(/\D/g, '').slice(0, 4));
+                  if (handoverOtpError) setHandoverOtpError('');
+                }}
+              />
+
+              <View style={styles.posModalFooter}>
+                <TouchableOpacity
+                  style={styles.cancelPosBtn}
+                  disabled={handoverSubmitting}
+                  onPress={() => setHandoverModal(null)}
+                >
+                  <Text style={styles.cancelPosBtnText}>Cancel</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.submitPosBtn, handoverSubmitting && { opacity: 0.7 }]}
+                  disabled={handoverSubmitting}
+                  onPress={() => void handleConfirmHandoverOtp()}
+                >
+                  {handoverSubmitting ? (
+                    <ActivityIndicator size="small" color="#0f172a" />
+                  ) : (
+                    <Text style={styles.submitPosBtnText}>VERIFY &amp; COMPLETE</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
             </View>
           </View>
         </Modal>

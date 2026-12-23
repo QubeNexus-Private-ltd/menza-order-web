@@ -794,7 +794,7 @@ export default function ExploreMapSearch({
           map,
           path: routePath,
           geodesic: true,
-          strokeColor: '#D33401',
+          strokeColor: '#E85D04',
           strokeOpacity: 0.9,
           strokeWeight: 4,
         });
@@ -888,7 +888,7 @@ export default function ExploreMapSearch({
           [selectedRestaurantPin.lat, selectedRestaurantPin.lng],
         ],
         {
-          color: '#D33401',
+          color: '#E85D04',
           weight: 3.5,
           opacity: 0.9,
           dashArray: '7 7',
@@ -962,10 +962,10 @@ export default function ExploreMapSearch({
             value={placeSearch.query}
             onChange={(e) => placeSearch.setQuery(e.target.value)}
             placeholder="Search area, neighborhood, landmark, or pincode to explore restaurants..."
-            className="w-full rounded-xl border border-[#E0DDD8] bg-[#FAF7F2] pl-9 pr-9 py-2 text-base sm:text-xs font-semibold text-[#18181B] placeholder:text-[#747878] focus:border-[#D33401] focus:bg-white focus:outline-none"
+            className="w-full rounded-xl border border-[#E0DDD8] bg-[#FAF7F2] pl-9 pr-9 py-2 text-base sm:text-xs font-semibold text-[#18181B] placeholder:text-[#747878] focus:border-[#E85D04] focus:bg-white focus:outline-none"
           />
           {placeSearch.searching ? (
-            <Loader2 className="w-4 h-4 text-[#D33401] animate-spin absolute right-3" />
+            <Loader2 className="w-4 h-4 text-[#E85D04] animate-spin absolute right-3" />
           ) : placeSearch.query ? (
             <button
               type="button"
@@ -998,7 +998,7 @@ export default function ExploreMapSearch({
                 }}
                 className="w-full text-left px-3 py-2 hover:bg-[#FFF3EE] flex items-start gap-2.5 transition-colors"
               >
-                <MapPin className="w-4 h-4 text-[#D33401] shrink-0 mt-0.5" />
+                <MapPin className="w-4 h-4 text-[#E85D04] shrink-0 mt-0.5" />
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-[#18181B] truncate">{item.shortLabel}</div>
                   <div className="text-[11px] text-[#747878] truncate">{item.displayName}</div>
@@ -1013,7 +1013,7 @@ export default function ExploreMapSearch({
       <div className="relative z-0 isolate w-full h-[380px] sm:h-[440px] bg-[#ECE8E1]">
         {engineReady === 'loading' && (
           <div className="absolute inset-0 z-[500] flex items-center justify-center bg-[#F3EFE8]/85 text-xs font-bold text-slate-600 gap-2">
-            <Loader2 className="w-4 h-4 animate-spin text-[#D33401]" />
+            <Loader2 className="w-4 h-4 animate-spin text-[#E85D04]" />
             <span>Loading Google Maps...</span>
           </div>
         )}
@@ -1091,7 +1091,7 @@ export default function ExploreMapSearch({
                   (e.currentTarget as HTMLImageElement).src =
                     '/images/restaurants/default-restaurant-logo.svg';
                 }}
-                className="w-12 h-12 rounded-xl object-cover border border-[#EAE5DC] bg-[#FFF1EC] shrink-0"
+                className="w-12 h-12 rounded-xl object-cover border border-[#EAE5DC] bg-[#FFF4EC] shrink-0"
               />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
@@ -1150,7 +1150,7 @@ export default function ExploreMapSearch({
                   onClick={() =>
                     void onSelectRestaurant(selectedRestaurantPin.restaurant.encryptedRestaurantId)
                   }
-                  className="h-9 px-3.5 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors shadow-xs"
+                  className="h-9 px-3.5 rounded-xl bg-[#E85D04] hover:bg-[#D94E04] text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors shadow-xs"
                 >
                   <span>View Menu</span>
                   <ChevronRight className="w-3.5 h-3.5" />
@@ -1186,7 +1186,7 @@ export default function ExploreMapSearch({
                   key={key}
                   type="button"
                   onClick={() => handleSelectRestaurantPin(pin)}
-                  className="bg-white/95 hover:bg-white backdrop-blur-md border border-[#EAE5DC] hover:border-[#D33401] rounded-2xl px-2.5 py-2 flex items-center gap-2 shadow-md shrink-0 max-w-[210px] cursor-pointer transition-all"
+                  className="bg-white/95 hover:bg-white backdrop-blur-md border border-[#EAE5DC] hover:border-[#E85D04] rounded-2xl px-2.5 py-2 flex items-center gap-2 shadow-md shrink-0 max-w-[210px] cursor-pointer transition-all"
                 >
                   <img
                     src={
@@ -1198,7 +1198,7 @@ export default function ExploreMapSearch({
                       (e.currentTarget as HTMLImageElement).src =
                         '/images/restaurants/default-restaurant-logo.svg';
                     }}
-                    className="w-8 h-8 rounded-lg object-cover border border-[#EAE5DC] bg-[#FFF1EC] shrink-0"
+                    className="w-8 h-8 rounded-lg object-cover border border-[#EAE5DC] bg-[#FFF4EC] shrink-0"
                   />
                   <div className="min-w-0 text-left">
                     <p className="text-[11px] font-extrabold text-[#18181B] truncate">
@@ -1225,7 +1225,7 @@ export default function ExploreMapSearch({
             <span>You</span>
           </span>
           <span className="inline-flex items-center gap-1.5 font-semibold text-slate-600">
-            <MapPin className="w-3 h-3 text-[#D33401]" />
+            <MapPin className="w-3 h-3 text-[#E85D04]" />
             <span>Restaurants</span>
           </span>
           <span className="hidden sm:inline">· Drag your pin or tap anywhere to reposition</span>
@@ -1236,7 +1236,7 @@ export default function ExploreMapSearch({
             href={directionsUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#D33401] hover:underline whitespace-nowrap"
+            className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#E85D04] hover:underline whitespace-nowrap"
           >
             <span>Open in Google Maps</span>
             <ExternalLink className="w-3 h-3" />

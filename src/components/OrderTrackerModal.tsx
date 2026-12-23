@@ -979,7 +979,7 @@ export default function OrderTrackerModal({
           >
             <ArrowLeft
               size={16}
-              color="#D33401"
+              color="#E85D04"
             />
 
             <Text
@@ -1066,7 +1066,7 @@ export default function OrderTrackerModal({
               >
                 <Tag
                   size={13}
-                  color="#D33401"
+                  color="#E85D04"
                 />
 
                 <Text
@@ -1180,7 +1180,7 @@ export default function OrderTrackerModal({
             <View style={styles.waiterCardHeader}>
               <View style={styles.waiterCardHeaderLeft}>
                 <View style={styles.waiterIconBadge}>
-                  <Bell size={15} color="#D33401" strokeWidth={2.4} />
+                  <Bell size={15} color="#E85D04" strokeWidth={2.4} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.waiterCardTitle}>Table Assistance</Text>
@@ -2057,7 +2057,7 @@ export default function OrderTrackerModal({
           >
             <CreditCard
               size={18}
-              color="#D33401"
+              color="#E85D04"
             />
           </View>
 
@@ -2306,7 +2306,7 @@ export default function OrderTrackerModal({
             >
               <ActivityIndicator
                 size="large"
-                color="#D33401"
+                color="#E85D04"
               />
 
               <Text
@@ -2454,7 +2454,7 @@ export default function OrderTrackerModal({
                         >
                           <Tag
                             size={11}
-                            color="#D33401"
+                            color="#E85D04"
                           />
 
                           <Text
@@ -2693,7 +2693,7 @@ export default function OrderTrackerModal({
 
                         <ChevronRight
                           size={14}
-                          color="#D33401"
+                          color="#E85D04"
                         />
                       </View>
                     </View>
@@ -2737,7 +2737,7 @@ export default function OrderTrackerModal({
                   styles.headerIconWrap
                 }
               >
-                <ChefHat size={18} color="#D33401" />
+                <ChefHat size={18} color="#E85D04" />
               </View>
 
               <View>
@@ -2919,7 +2919,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: '#FFF1EC',
+    backgroundColor: '#FFF4EC',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -2982,7 +2982,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 12,
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -3005,7 +3005,7 @@ const styles = StyleSheet.create({
   },
 
   filterTabActive: {
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
   },
 
   filterTabText: {
@@ -3109,7 +3109,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#FFF1EC',
+    backgroundColor: '#FFF4EC',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 8,
@@ -3118,7 +3118,7 @@ const styles = StyleSheet.create({
   tokenPillSmallText: {
     fontSize: 11,
     fontWeight: '800',
-    color: '#D33401',
+    color: '#E85D04',
   },
 
   cardStatusBadge: {
@@ -3164,7 +3164,7 @@ const styles = StyleSheet.create({
   },
 
   cardItemBullet: {
-    color: '#D33401',
+    color: '#E85D04',
     fontWeight: '900',
   },
 
@@ -3190,7 +3190,7 @@ const styles = StyleSheet.create({
   cardMoreItemsText: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#D33401',
+    color: '#E85D04',
     marginTop: 2,
   },
 
@@ -3224,7 +3224,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#FFF1EC',
+    backgroundColor: '#FFF4EC',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 10,
@@ -3233,7 +3233,7 @@ const styles = StyleSheet.create({
   cardActionBtnText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#D33401',
+    color: '#E85D04',
   },
 
   scrollBody: {
@@ -3266,7 +3266,7 @@ const styles = StyleSheet.create({
   backNavBtnText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#D33401',
+    color: '#E85D04',
   },
 
   refreshIconBtn: {
@@ -3321,7 +3321,7 @@ const styles = StyleSheet.create({
   tokenPillText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#D33401',
+    color: '#E85D04',
   },
 
   statusBadgePill: {
@@ -3560,7 +3560,7 @@ const styles = StyleSheet.create({
 
   qtyUnitBadge: {
     alignItems: 'center',
-    backgroundColor: '#FFF1EC',
+    backgroundColor: '#FFF4EC',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 6,
@@ -3570,13 +3570,13 @@ const styles = StyleSheet.create({
   qtyUnitBadgeNumber: {
     fontSize: 11,
     fontWeight: '900',
-    color: '#D33401',
+    color: '#E85D04',
   },
 
   qtyUnitBadgeName: {
     fontSize: 9,
     fontWeight: '700',
-    color: '#D33401',
+    color: '#E85D04',
     textTransform: 'capitalize',
   },
 
@@ -3649,7 +3649,7 @@ const styles = StyleSheet.create({
   grandTotalValue: {
     fontSize: 18,
     fontWeight: '900',
-    color: '#D33401',
+    color: '#E85D04',
   },
 
   paymentCard: {
@@ -3667,7 +3667,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: '#FFF1EC',
+    backgroundColor: '#FFF4EC',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -3766,7 +3766,7 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 12,
     borderRadius: 12,
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3775,7 +3775,7 @@ const styles = StyleSheet.create({
     width: '100%',
     paddingVertical: 12,
     borderRadius: 12,
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3787,7 +3787,7 @@ const styles = StyleSheet.create({
   },
 
   backToListBtn: {
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 10,

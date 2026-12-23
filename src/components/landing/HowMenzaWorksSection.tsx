@@ -21,7 +21,7 @@ export default function HowMenzaWorksSection({
     >
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 border-b border-[#F2EDE4] pb-5">
         <div>
-          <span className="text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#D33401]">
+          <span className="text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#E85D04]">
             How Menza Works
           </span>
           <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#18181B] tracking-[-0.02em] mt-1">
@@ -38,8 +38,8 @@ export default function HowMenzaWorksSection({
         <div className="rounded-2xl bg-[#FAF7F2] border border-[#EAE4DA] p-5 flex flex-col justify-between gap-4">
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="font-display text-xl font-bold text-[#D33401]">01</span>
-              <div className="w-10 h-10 rounded-xl bg-[#FFF1EC] border border-[#FFD8CB] flex items-center justify-center text-[#D33401]">
+              <span className="font-display text-xl font-bold text-[#E85D04]">01</span>
+              <div className="w-10 h-10 rounded-xl bg-[#FFF4EC] border border-[#FFD8CB] flex items-center justify-center text-[#E85D04]">
                 <QrCode className="w-5 h-5" />
               </div>
             </div>
@@ -53,7 +53,7 @@ export default function HowMenzaWorksSection({
           <button
             type="button"
             onClick={onOpenScanner}
-            className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#D33401] hover:underline w-fit cursor-pointer"
+            className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#E85D04] hover:underline w-fit cursor-pointer"
           >
             <span>Open QR Scanner</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -64,7 +64,7 @@ export default function HowMenzaWorksSection({
         <div className="rounded-2xl bg-[#FAF7F2] border border-[#EAE4DA] p-5 flex flex-col justify-between gap-4">
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="font-display text-xl font-bold text-[#D33401]">02</span>
+              <span className="font-display text-xl font-bold text-[#E85D04]">02</span>
               <div className="w-10 h-10 rounded-xl bg-white border border-[#E7E1DA] flex items-center justify-center text-[#18181B]">
                 <UtensilsCrossed className="w-5 h-5" />
               </div>
@@ -79,7 +79,7 @@ export default function HowMenzaWorksSection({
           <button
             type="button"
             onClick={onExploreKitchens}
-            className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#18181B] hover:text-[#D33401] w-fit cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#18181B] hover:text-[#E85D04] w-fit cursor-pointer transition-colors"
           >
             <span>Browse Nearby Menus</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -90,7 +90,7 @@ export default function HowMenzaWorksSection({
         <div className="rounded-2xl bg-[#FAF7F2] border border-[#EAE4DA] p-5 flex flex-col justify-between gap-4">
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="font-display text-xl font-bold text-[#D33401]">03</span>
+              <span className="font-display text-xl font-bold text-[#E85D04]">03</span>
               <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700">
                 <Radio className="w-5 h-5" />
               </div>

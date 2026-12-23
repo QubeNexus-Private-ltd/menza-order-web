@@ -66,8 +66,8 @@ export default function StaffRoutePage() {
           await api.settleTable(tableId);
           await handleRefreshData();
         }}
-        onUpdateOrderStatus={async (orderId, status) => {
-          await api.updateOrderStatus(orderId, status);
+        onUpdateOrderStatus={async (orderId, status, handoverOtp) => {
+          await api.updateOrderStatus(orderId, status, { handoverOtp });
           await handleRefreshData();
         }}
         onUpdateKitchenStatus={async (orderId, status) => {

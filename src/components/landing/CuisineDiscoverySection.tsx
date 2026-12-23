@@ -47,13 +47,13 @@ export default function CuisineDiscoverySection({
     <section aria-label="Cuisine discovery" className="flex flex-col gap-4">
       <div className="flex items-end justify-between px-0.5 gap-3">
         <div>
-          <span className="text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#D33401]">
+          <span className="hidden sm:block text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#E85D04]">
             Curated by Kitchens Nearby
           </span>
-          <h2 className="font-display text-xl sm:text-2xl font-bold text-[#18181B] tracking-[-0.02em] mt-0.5">
+          <h2 className="font-display text-lg sm:text-2xl font-bold text-[#18181B] tracking-[-0.02em] sm:mt-0.5">
             What&apos;s on your mind?
           </h2>
-          <p className="text-xs text-stone-500 mt-0.5">
+          <p className="hidden sm:block text-xs text-stone-500 mt-0.5">
             Tap a cuisine served by open kitchens around you
           </p>
         </div>
@@ -62,9 +62,9 @@ export default function CuisineDiscoverySection({
           <button
             type="button"
             onClick={() => onSelectCuisine('')}
-            className="text-xs font-extrabold text-[#D33401] hover:underline cursor-pointer shrink-0"
+            className="text-xs font-extrabold text-[#E85D04] hover:underline cursor-pointer shrink-0 py-1"
           >
-            Clear Cuisine
+            Clear
           </button>
         )}
       </div>
@@ -94,13 +94,13 @@ export default function CuisineDiscoverySection({
                 type="button"
                 title={`${item.label} (${item.storeCount} ${item.storeCount === 1 ? 'kitchen' : 'kitchens'})`}
                 onClick={() => onSelectCuisine(active ? '' : queryVal)}
-                className="flex flex-col items-center gap-2 group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D33401] rounded-2xl p-0.5"
+                className="flex flex-col items-center gap-2 group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E85D04] rounded-2xl p-0.5"
               >
                 <div
                   className={`w-[72px] h-[72px] sm:w-[88px] sm:h-[88px] rounded-full overflow-hidden transition-all duration-300 bg-[#FAF7F2] ${
                     active
-                      ? 'ring-[2.5px] ring-[#D33401] ring-offset-[3px] ring-offset-[#FAF7F2] shadow-[0_12px_24px_-8px_rgba(211,52,1,0.38)] scale-[1.03]'
-                      : 'ring-1 ring-[#E7E1DA] group-hover:ring-[#D33401]/50 group-hover:-translate-y-1 shadow-[0_4px_14px_-6px_rgba(24,24,27,0.12)]'
+                      ? 'ring-[2.5px] ring-[#E85D04] ring-offset-[3px] ring-offset-[#FAF7F2] shadow-[0_12px_24px_-8px_rgba(232,93,4,0.38)] scale-[1.03]'
+                      : 'ring-1 ring-[#E7E1DA] group-hover:ring-[#E85D04]/50 group-hover:-translate-y-1 shadow-[0_4px_14px_-6px_rgba(24,24,27,0.12)]'
                   }`}
                 >
                   <img
@@ -118,7 +118,7 @@ export default function CuisineDiscoverySection({
                 </div>
                 <span
                   className={`text-xs sm:text-[13px] font-bold text-center tracking-tight leading-tight transition-colors line-clamp-1 ${
-                    active ? 'text-[#D33401] font-extrabold' : 'text-[#18181B] group-hover:text-[#D33401]'
+                    active ? 'text-[#E85D04] font-extrabold' : 'text-[#18181B] group-hover:text-[#E85D04]'
                   }`}
                 >
                   {item.label}

@@ -57,7 +57,7 @@ export default function AuthShell({
         <aside className="hidden md:flex md:col-span-5 bg-[#18181B] text-white p-7 lg:p-8 flex-col justify-between relative overflow-hidden">
           <div className="space-y-6">
             <div className="inline-flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-[#D33401] flex items-center justify-center text-white shadow-xs">
+              <div className="w-9 h-9 rounded-xl bg-[#E85D04] flex items-center justify-center text-white shadow-xs">
                 <UtensilsCrossed className="w-4.5 h-4.5" />
               </div>
               <span className="text-base font-black tracking-tight">
@@ -93,7 +93,7 @@ export default function AuthShell({
             <Link
               to={backTo}
               state={backState}
-              className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#52525B] hover:text-[#D33401] transition-colors no-underline"
+              className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#52525B] hover:text-[#E85D04] transition-colors no-underline"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>{backLabel}</span>
@@ -103,12 +103,12 @@ export default function AuthShell({
               <div className="flex items-center gap-1.5" aria-label={`Step ${step} of 2`}>
                 <span
                   className={`h-1.5 w-7 rounded-full ${
-                    step === 1 ? 'bg-[#D33401]' : 'bg-[#3E5845]'
+                    step === 1 ? 'bg-[#E85D04]' : 'bg-[#3E5845]'
                   }`}
                 />
                 <span
                   className={`h-1.5 rounded-full ${
-                    step === 2 ? 'w-7 bg-[#D33401]' : 'w-4 bg-[#EAE5DC]'
+                    step === 2 ? 'w-7 bg-[#E85D04]' : 'w-4 bg-[#EAE5DC]'
                   }`}
                 />
                 <span className="text-[11px] font-bold text-[#747878] ml-1">{step} / 2</span>

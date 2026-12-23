@@ -101,9 +101,19 @@ export default function SignInPage() {
       asideTitle="Just your mobile number. Everything else is ready."
       asideSubtitle="Verify once via SMS OTP and we'll pull up your saved addresses, contact profile, and past orders automatically."
       footer={
-        <p className="text-[11px] text-[#9CA3AF] leading-relaxed">
-          Standard SMS verification applies. Your mobile number is kept private for order &amp; delivery updates.
-        </p>
+        <div className="space-y-1.5 text-[11px] text-[#9CA3AF] leading-relaxed">
+          <p>
+            Standard SMS verification applies. By continuing, you agree to our{' '}
+            <Link to="/terms" className="text-[#18181B] font-bold underline hover:text-[#E85D04]">
+              Terms of Service
+            </Link>{' '}
+            and{' '}
+            <Link to="/privacy" className="text-[#18181B] font-bold underline hover:text-[#E85D04]">
+              Privacy Policy
+            </Link>{' '}
+            (DPDP Act 2023).
+          </p>
+        </div>
       }
     >
       {showActiveSessionCard && savedCustomer ? (
@@ -122,7 +132,7 @@ export default function SignInPage() {
           </div>
 
           <div className="rounded-2xl bg-[#FAF7F2] border border-[#EAE5DC] p-4 flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-xl bg-[#FFF1EC] border border-[#FFDCD0] text-[#D33401] font-black text-base flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-xl bg-[#FFF4EC] border border-[#F7DEC9] text-[#E85D04] font-black text-base flex items-center justify-center shrink-0">
               {(savedCustomer.name || 'C').slice(0, 1).toUpperCase()}
             </div>
             <div className="min-w-0 flex-1">
@@ -137,7 +147,7 @@ export default function SignInPage() {
             <Link
               to={returnTo}
               state={routeState?.nextState}
-              className="w-full h-12 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-sm transition-colors no-underline"
+              className="w-full h-12 rounded-xl bg-[#E85D04] hover:bg-[#D94E04] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-sm transition-colors no-underline"
             >
               <span>Continue</span>
               <ArrowRight className="w-4 h-4" />
@@ -159,7 +169,7 @@ export default function SignInPage() {
       ) : (
         <div className="space-y-6">
           <div className="space-y-2">
-            <div className="md:hidden inline-flex items-center gap-1.5 text-xs font-black text-[#D33401]">
+            <div className="md:hidden inline-flex items-center gap-1.5 text-xs font-black text-[#E85D04]">
               <UtensilsCrossed className="w-3.5 h-3.5" />
               <span>MenzaOrder</span>
             </div>
@@ -174,7 +184,7 @@ export default function SignInPage() {
               <label htmlFor="signin-mobile" className="block text-xs font-bold text-[#3F3F46] mb-2">
                 Mobile Number *
               </label>
-              <div className="flex items-center h-13 rounded-xl border border-[#E0DDD8] bg-[#FAF7F2] focus-within:border-[#D33401] focus-within:ring-2 focus-within:ring-[#D33401]/10 focus-within:bg-white overflow-hidden transition-all">
+              <div className="flex items-center h-13 rounded-xl border border-[#E0DDD8] bg-[#FAF7F2] focus-within:border-[#E85D04] focus-within:ring-2 focus-within:ring-[#E85D04]/10 focus-within:bg-white overflow-hidden transition-all">
                 <span className="px-4 h-full flex items-center gap-1.5 border-r border-[#E0DDD8] text-xs font-extrabold text-[#3F3F46] bg-[#F3EEE6]/70 select-none">
                   🇮🇳 +91
                 </span>
@@ -212,7 +222,7 @@ export default function SignInPage() {
             <button
               type="submit"
               disabled={loading || !isPhoneValid}
-              className="w-full h-12 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-sm shadow-[#D33401]/20 cursor-pointer disabled:opacity-50 transition-colors"
+              className="w-full h-12 rounded-xl bg-[#E85D04] hover:bg-[#D94E04] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-sm shadow-[#E85D04]/20 cursor-pointer disabled:opacity-50 transition-colors"
             >
               {loading ? (
                 <>

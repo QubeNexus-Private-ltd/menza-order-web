@@ -165,7 +165,7 @@ export default function QrScannerModal({
       <div className="w-full max-w-md rounded-3xl bg-[#18181B] border border-white/10 shadow-2xl overflow-hidden text-white">
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-[#D33401]/20 flex items-center justify-center">
+            <div className="w-9 h-9 rounded-xl bg-[#E85D04]/20 flex items-center justify-center">
               <Camera className="w-4.5 h-4.5 text-[#FF6B3D]" />
             </div>
             <div>
@@ -202,7 +202,7 @@ export default function QrScannerModal({
           <div className="relative rounded-2xl overflow-hidden bg-black min-h-[260px]">
             {isLoading && !cameraError && (
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#18181B] z-10 p-4">
-                <div className="w-8 h-8 border-2 border-[#D33401] border-t-transparent rounded-full animate-spin" />
+                <div className="w-8 h-8 border-2 border-[#E85D04] border-t-transparent rounded-full animate-spin" />
                 <span className="text-xs font-semibold text-zinc-300 mt-3">Opening camera...</span>
               </div>
             )}
@@ -214,7 +214,7 @@ export default function QrScannerModal({
                 <button
                   type="button"
                   onClick={startCamera}
-                  className="px-4 py-2 bg-[#D33401] hover:bg-[#b82d01] text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="px-4 py-2 bg-[#E85D04] hover:bg-[#D94E04] text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>Retry Camera</span>
@@ -246,7 +246,7 @@ export default function QrScannerModal({
                   if (scanError) setScanError(null);
                 }}
                 placeholder="Paste link or store ID..."
-                className="flex-1 min-w-0 rounded-xl bg-white/10 border border-white/15 px-3 py-2 text-base sm:text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#D33401]"
+                className="flex-1 min-w-0 rounded-xl bg-white/10 border border-white/15 px-3 py-2 text-base sm:text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#E85D04]"
               />
               <button
                 type="button"
@@ -271,7 +271,7 @@ export default function QrScannerModal({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-xs font-extrabold text-white transition-colors shrink-0 cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-[#E85D04] hover:bg-[#D94E04] text-xs font-extrabold text-white transition-colors shrink-0 cursor-pointer"
               >
                 Open
               </button>

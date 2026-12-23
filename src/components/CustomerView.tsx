@@ -787,7 +787,7 @@ export default function CustomerView({
             <View style={styles.tableBannerCard}>
               <View style={styles.tableBannerLeft}>
                 <View style={styles.tableBadgeContainer}>
-                  <Utensils size={13} color="#D33401" />
+                  <Utensils size={13} color="#E85D04" />
                   <Text style={styles.tableBadgeText}>
                     {currentTable.tableName || currentTable.name || `Table #${currentTable.id}`}
                   </Text>
@@ -954,7 +954,7 @@ export default function CustomerView({
 
         {loading ? (
           <View style={styles.loaderBox}>
-            <ActivityIndicator size="large" color="#D33401" />
+            <ActivityIndicator size="large" color="#E85D04" />
             <Text style={styles.loaderText}>Loading menu...</Text>
           </View>
         ) : (items || []).length === 0 ? (
@@ -2328,7 +2328,7 @@ const styles = StyleSheet.create({
   tableBadgeContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFF1EC',
+    backgroundColor: '#FFF4EC',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 8,
@@ -2339,7 +2339,7 @@ const styles = StyleSheet.create({
   tableBadgeText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#D33401',
+    color: '#E85D04',
   },
   tableActionButtonsRow: {
     flexDirection: 'row',

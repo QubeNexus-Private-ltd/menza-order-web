@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -43,6 +43,7 @@ import { Catalog, Table, StoreOperatingStatus, OrderItem } from '../types';
 import { ENV } from '../config/env';
 import { logger } from '../services/logger';
 import { openRazorpayCheckout } from '../services/razorpayPayment';
+import { reverseGeocodeLocation } from '../services/googleMaps';
 import DeliveryLocationMap from './DeliveryLocationMap';
 import {
   calculateCartPricingSummary,
@@ -877,19 +878,27 @@ export default function CartModal({
     setErrorMsg('');
   };
 
+  const reverseLookupAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      reverseLookupAbortRef.current?.abort();
+    };
+  }, []);
+
   const applyReverseGeocodedAddressWeb = async (lat: number, lng: number) => {
+    reverseLookupAbortRef.current?.abort();
+    const controller = new AbortController();
+    reverseLookupAbortRef.current = controller;
+
     try {
-      const resp = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}`,
-        { headers: { Accept: 'application/json' } }
-      );
-      if (resp.ok) {
-        const data = await resp.json();
-        const addr = data?.address || {};
-        const city = addr.city || addr.town || addr.village || addr.state_district || '';
-        const state = addr.state || '';
-        const postcode = addr.postcode || '';
-        const formatted = data?.display_name || '';
+      const parsed = await reverseGeocodeLocation(lat, lng, controller.signal);
+      if (controller.signal.aborted) return;
+      if (parsed) {
+        const city = parsed.city || '';
+        const state = parsed.state || '';
+        const postcode = parsed.pincode || '';
+        const formatted = parsed.displayName || parsed.address || '';
         if (city) setDeliveryCity(city);
         if (state) setDeliveryState(state);
         if (postcode) setDeliveryPincode(postcode);
@@ -902,6 +911,7 @@ export default function CartModal({
         }
       }
     } catch {}
+    if (controller.signal.aborted) return;
     setDeliveryAddressText((prev) =>
       !prev.trim() || prev.startsWith('Pinned Location')
         ? `Pinned Location (${lat.toFixed(4)}, ${lng.toFixed(4)})`
@@ -1355,9 +1365,9 @@ export default function CartModal({
       platformFeeSgstAmount: isDeliveryOrder ? pricingSummary.platformFeeSgstAmount : 0,
       platformFeeIgstAmount: isDeliveryOrder ? pricingSummary.platformFeeIgstAmount : 0,
       platformFeeGstPercentage: isDeliveryOrder ? pricingSummary.platformFeeGstPercentage : 0,
-      collectorType: pricingSummary.collectorType,
-      isEcoSection95: pricingSummary.isEcoSection95,
-      ecoGstNumber: isDeliveryOrder ? (catalog?.platformGstin || ENV.PLATFORM_GSTIN || null) : null,
+      collectorType: 'RESTAURANT_DIRECT',
+      isEcoSection95: false,
+      ecoGstNumber: null,
       placeOfSupplyStateCode: pricingSummary.placeOfSupplyStateCode,
       items: orderItems,
       deliveryType: isThisTableOrder ? 'Dine-In' : (isDeliveryOrder ? 'Delivery' : (orderTypeId === 1 ? 'Dine-In' : 'Takeaway / Counter')),
@@ -1517,7 +1527,7 @@ export default function CartModal({
           paymentStatus: 'Paid',
           orderStatus: 'Confirmed',
           isOnline: true,
-          isSettled: true,
+          isSettled: false,
           requiresCashierConfirmation: false,
           paymentOrderId: razorpayOrderId,
           razorpayOrderId,
@@ -3198,7 +3208,6 @@ export default function CartModal({
                         >
                           Food CGST{' '}
                           {cgstPercentage > 0 ? `(${cgstPercentage}%)` : ''}
-                          {pricingSummary.isEcoSection95 && !cleanGstNumber ? ' · u/s 9(5)' : ''}
                         </Text>
 
                         <Text
@@ -3216,7 +3225,6 @@ export default function CartModal({
                         >
                           Food SGST{' '}
                           {sgstPercentage > 0 ? `(${sgstPercentage}%)` : ''}
-                          {pricingSummary.isEcoSection95 && !cleanGstNumber ? ' · u/s 9(5)' : ''}
                         </Text>
 
                         <Text
@@ -3302,7 +3310,7 @@ export default function CartModal({
                       ) : null}
                       <View style={styles.summaryRow}>
                         <Text style={styles.gstNumberLabel}>
-                          Platform Services Billed By: {catalog?.platformLegalName || ENV.PLATFORM_LEGAL_NAME}
+                          Billed By: {catalog?.restaurantName || 'Restaurant'}
                         </Text>
                       </View>
                     </>
@@ -3533,7 +3541,7 @@ const styles = StyleSheet.create({
   },
 
   headerSubTitle: {
-    color: '#D33401',
+    color: '#E85D04',
     fontSize: 12,
     fontWeight: '600',
     marginTop: 1,
@@ -3578,15 +3586,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(211, 52, 1, 0.1)',
+    backgroundColor: 'rgba(232, 93, 4, 0.1)',
     borderWidth: 1,
-    borderColor: '#D33401',
+    borderColor: '#E85D04',
     padding: 10,
     borderRadius: 12,
   },
 
   outOfStockBannerText: {
-    color: '#D33401',
+    color: '#E85D04',
     fontSize: 12,
     fontWeight: '600',
     flex: 1,
@@ -3785,7 +3793,7 @@ const styles = StyleSheet.create({
     width: 22,
     height: 22,
     borderRadius: 4,
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3987,8 +3995,8 @@ const styles = StyleSheet.create({
   },
 
   paymentCardActive: {
-    borderColor: '#D33401',
-    backgroundColor: '#FFF1EC',
+    borderColor: '#E85D04',
+    backgroundColor: '#FFF4EC',
   },
 
   paymentCardTitle: {
@@ -3998,7 +4006,7 @@ const styles = StyleSheet.create({
   },
 
   paymentCardTitleActive: {
-    color: '#D33401',
+    color: '#E85D04',
   },
 
   paymentCardSub: {
@@ -4119,10 +4127,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
     paddingVertical: 13,
     borderRadius: 16,
-    shadowColor: '#D33401',
+    shadowColor: '#E85D04',
     shadowOffset: {
       width: 0,
       height: 4,
@@ -4182,7 +4190,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   inputHelperText: {
-    color: '#D33401',
+    color: '#E85D04',
     fontSize: 11,
     fontWeight: '600',
   },
@@ -4195,7 +4203,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   sendOtpBtn: {
-    backgroundColor: '#D33401',
+    backgroundColor: '#E85D04',
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 12,
@@ -4373,7 +4381,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   resendBtnText: {
-    color: '#D33401',
+    color: '#E85D04',
     fontSize: 11,
     fontWeight: '700',
   },

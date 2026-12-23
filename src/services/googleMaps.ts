@@ -1,4 +1,5 @@
 import ENV from '../config/env';
+import { parseNominatimReverseResponse, type ResolvedMapAddress } from '../../shared/locationUtils';
 
 export interface GoogleMapsBundle {
   maps: any;
@@ -21,6 +22,7 @@ export interface PlaceSuggestionItem {
 
 let loadPromise: Promise<GoogleMapsBundle | null> | null = null;
 let authFailed = false;
+let placesNewBlocked = false;
 
 export function isGoogleMapsConfigured(): boolean {
   return Boolean(ENV.GOOGLE_MAPS_API_KEY) && !authFailed;
@@ -122,8 +124,8 @@ export function buildRestaurantPinHtml(
 ): string {
   const safeName = escapePinText(name || 'Restaurant');
   const safeLogo = sanitizeSafeImageSrc(logoUrl);
-  const ringColor = isSelected ? '#D33401' : isOpen ? '#059669' : '#71717A';
-  const badgeBg = isSelected ? '#D33401' : '#18181B';
+  const ringColor = isSelected ? '#E85D04' : isOpen ? '#059669' : '#71717A';
+  const badgeBg = isSelected ? '#E85D04' : '#18181B';
   const scaleStyle = isSelected ? 'transform:scale(1.1);' : '';
   return `
     <div style="display:flex;flex-direction:column;align-items:center;pointer-events:auto;user-select:none;${scaleStyle}">
@@ -280,7 +282,7 @@ export async function loadGoogleMaps(): Promise<GoogleMapsBundle | null> {
 export function formatGoogleAddressComponents(
   components: any[] | undefined,
   fallbackDisplay?: string
-): { label: string; city: string } {
+): { label: string; city: string; state: string; pincode: string } {
   const list = Array.isArray(components) ? components : [];
   const getComp = (types: string[]) => {
     const match = list.find((c) => Array.isArray(c?.types) && types.some((t) => c.types.includes(t)));
@@ -293,28 +295,37 @@ export function formatGoogleAddressComponents(
     getComp(['administrative_area_level_2']) ||
     getComp(['administrative_area_level_1']);
 
+  const state = getComp(['administrative_area_level_1']);
+  const pincode = getComp(['postal_code']);
+
   const area =
     getComp(['sublocality_level_1', 'sublocality']) ||
     getComp(['neighborhood']);
 
   if (area && city && area.toLowerCase() !== city.toLowerCase()) {
-    return { label: `${area}, ${city}`, city };
+    return { label: `${area}, ${city}`, city, state, pincode };
   }
   if (city) {
-    return { label: city, city };
+    return { label: city, city, state, pincode };
   }
   if (fallbackDisplay) {
     const firstPart = fallbackDisplay.split(',')[0]?.trim();
-    if (firstPart) return { label: firstPart, city: firstPart };
+    if (firstPart) return { label: firstPart, city: firstPart, state, pincode };
   }
-  return { label: 'Pinned Map Area', city: '' };
+  return { label: 'Pinned Map Area', city: '', state, pincode };
 }
 
 export async function reverseGeocodeGoogle(
   geocodingLib: any,
   lat: number,
   lng: number
-): Promise<{ label: string; city: string; formattedAddress?: string } | null> {
+): Promise<{
+  label: string;
+  city: string;
+  state: string;
+  pincode: string;
+  formattedAddress?: string;
+} | null> {
   try {
     const GeocoderCtor = geocodingLib?.Geocoder || (window as any).google?.maps?.Geocoder;
     if (!GeocoderCtor) return null;
@@ -322,8 +333,63 @@ export async function reverseGeocodeGoogle(
     const res = await geocoder.geocode({ location: { lat, lng } });
     const top = Array.isArray(res?.results) ? res.results[0] : null;
     if (!top) return null;
-    const { label, city } = formatGoogleAddressComponents(top.address_components, top.formatted_address);
-    return { label, city, formattedAddress: top.formatted_address };
+    const { label, city, state, pincode } = formatGoogleAddressComponents(
+      top.address_components,
+      top.formatted_address
+    );
+    return { label, city, state, pincode, formattedAddress: top.formatted_address };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Shared Google-first reverse geocoder with automatic Nominatim fallback.
+ * Ensures consistent address/city/state/pincode extraction without duplicating fetch logic.
+ */
+export async function reverseGeocodeLocation(
+  lat: number,
+  lng: number,
+  signal?: AbortSignal
+): Promise<ResolvedMapAddress | null> {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || signal?.aborted) {
+    return null;
+  }
+
+  if (isGoogleMapsConfigured()) {
+    try {
+      const bundle = await loadGoogleMaps();
+      if (signal?.aborted) return null;
+      if (bundle) {
+        const gResult = await reverseGeocodeGoogle(bundle.geocoding, lat, lng);
+        if (signal?.aborted) return null;
+        if (gResult) {
+          const primary = gResult.formattedAddress || gResult.label;
+          return {
+            displayName: primary,
+            address: primary,
+            city: gResult.city || '',
+            state: gResult.state || '',
+            pincode: gResult.pincode || '',
+          };
+        }
+      }
+    } catch {
+      // Fall through to Nominatim fallback
+    }
+  }
+
+  if (signal?.aborted) return null;
+
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+        lat
+      )}&lon=${encodeURIComponent(lng)}`,
+      { headers: { Accept: 'application/json' }, signal }
+    );
+    if (!res.ok || signal?.aborted) return null;
+    return parseNominatimReverseResponse(await res.json());
   } catch {
     return null;
   }
@@ -332,33 +398,67 @@ export async function reverseGeocodeGoogle(
 export async function searchPlacesGoogle(
   placesLib: any,
   geocodingLib: any,
-  query: string
+  query: string,
+  options?: {
+    sessionToken?: any;
+    regionCodes?: string[];
+    locationBias?: { lat: number; lng: number } | null;
+  }
 ): Promise<PlaceSuggestionItem[]> {
   const q = query.trim();
   if (!q) return [];
 
   // 1. Try Places API (New): AutocompleteSuggestion.fetchAutocompleteSuggestions
-  try {
-    const AutocompleteSuggestion = placesLib?.AutocompleteSuggestion;
-    if (AutocompleteSuggestion?.fetchAutocompleteSuggestions) {
-      const response = await AutocompleteSuggestion.fetchAutocompleteSuggestions({
-        input: q,
-      });
-      const suggestions = Array.isArray(response?.suggestions) ? response.suggestions : [];
-      const mapped = suggestions
-        .filter((s: any) => s?.placePrediction)
-        .slice(0, 5)
-        .map((s: any, idx: number) => ({
-          id: s.placePrediction.placeId || `gp-${idx}-${Date.now()}`,
-          displayName: s.placePrediction.text?.text || s.placePrediction.mainText?.text || q,
-          placePrediction: s.placePrediction,
-        }));
-      if (mapped.length > 0) {
-        return mapped;
+  if (!placesNewBlocked) {
+    try {
+      const AutocompleteSuggestion = placesLib?.AutocompleteSuggestion;
+      if (AutocompleteSuggestion?.fetchAutocompleteSuggestions) {
+        const request: Record<string, any> = {
+          input: q,
+          includedRegionCodes: options?.regionCodes?.length ? options.regionCodes : ['in'],
+        };
+        if (options?.sessionToken) {
+          request.sessionToken = options.sessionToken;
+        }
+        const bias = options?.locationBias;
+        if (
+          bias &&
+          Number.isFinite(bias.lat) &&
+          Number.isFinite(bias.lng) &&
+          (bias.lat !== 0 || bias.lng !== 0)
+        ) {
+          request.locationBias = {
+            center: { lat: bias.lat, lng: bias.lng },
+            radius: 50000,
+          };
+        }
+        const response = await AutocompleteSuggestion.fetchAutocompleteSuggestions(request);
+        const suggestions = Array.isArray(response?.suggestions) ? response.suggestions : [];
+        const mapped = suggestions
+          .filter((s: any) => s?.placePrediction)
+          .slice(0, 5)
+          .map((s: any, idx: number) => ({
+            id: s.placePrediction.placeId || `gp-${idx}-${Date.now()}`,
+            displayName: s.placePrediction.text?.text || s.placePrediction.mainText?.text || q,
+            placePrediction: s.placePrediction,
+          }));
+        if (mapped.length > 0) {
+          return mapped;
+        }
       }
+    } catch (err: any) {
+      const msg = String(err?.message || err || '');
+      if (
+        msg.includes('403') ||
+        msg.includes('PERMISSION_DENIED') ||
+        msg.includes('not authorized') ||
+        msg.includes('has not been used') ||
+        msg.includes('API key')
+      ) {
+        placesNewBlocked = true;
+      }
+      // Fallback to Geocoder if Places API (New) is not enabled/authorized for this key
     }
-  } catch {
-    // Fallback to Geocoder if Places API (New) is not enabled for this key
   }
 
   // 2. Fallback to Google Geocoding API
@@ -366,7 +466,7 @@ export async function searchPlacesGoogle(
     const GeocoderCtor = geocodingLib?.Geocoder || (window as any).google?.maps?.Geocoder;
     if (!GeocoderCtor) return [];
     const geocoder = new GeocoderCtor();
-    const res = await geocoder.geocode({ address: q });
+    const res = await geocoder.geocode({ address: q, region: 'IN' });
     const results = Array.isArray(res?.results) ? res.results : [];
     return results.slice(0, 5).reduce((acc: PlaceSuggestionItem[], item: any, idx: number) => {
       const pos = extractLatLng(item?.geometry?.location);

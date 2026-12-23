@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Home, QrCode, Search, ShoppingBag, User } from 'lucide-react';
+import { Home, QrCode, ShoppingCart, User, UtensilsCrossed } from 'lucide-react';
 import { useMarketplace } from '../context/MarketplaceContext';
+import { ENV } from '../config/env';
 
 export default function MobileBottomDock() {
   const location = useLocation();
-  const { cartItems, setScannerOpen, setCartDrawerOpen } = useMarketplace();
+  const { cartItems, catalog, setScannerOpen, setCartDrawerOpen } = useMarketplace();
   const [keyboardOpen, setKeyboardOpen] = useState(false);
 
   // Hide fixed bottom dock cleanly when mobile/Android soft keyboard opens.
@@ -78,22 +79,33 @@ export default function MobileBottomDock() {
 
   const totalItems = cartItems.reduce((s, it) => s + Number(it?.quantity || 0), 0);
 
+  const menuTarget =
+    catalog?.storeSlug
+      ? `/${encodeURIComponent(catalog.storeSlug)}`
+      : catalog
+      ? `/store/${encodeURIComponent(catalog.encryptedRestaurantId || String(catalog.restaurantId || ''))}`
+      : '/';
+
+  const homeTarget = ENV.ENABLE_MARKETPLACE_LANDING ? '/' : menuTarget;
+
   const isHome = p === '/';
-  const isSearch = p.startsWith('/search');
+  const isMenu =
+    (Boolean(catalog?.storeSlug) && p === `/${String(catalog.storeSlug).toLowerCase()}`) ||
+    p.startsWith('/store') ||
+    p.startsWith('/dinein');
   const isCart = p.startsWith('/cart') || p.startsWith('/delivery') || p.startsWith('/checkout');
   const isProfile =
     p.startsWith('/profile') ||
-    p.startsWith('/orders') ||
     p.startsWith('/addresses') ||
-    p.startsWith('/signin') ||
+    p.startsWith('/orders') ||
     p.startsWith('/track') ||
     p.startsWith('/bill') ||
-    p.startsWith('/invoice');
+    p.startsWith('/signin');
 
   return (
     <nav
       aria-label="Mobile bottom navigation"
-      className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E0DDD8] shadow-[0_-4px_18px_rgba(25,23,21,0.06)]"
+      className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#EFE7DF] shadow-[0_-4px_18px_rgba(25,23,21,0.06)]"
       style={{
         paddingBottom: 'max(8px, env(safe-area-inset-bottom, 8px))',
         paddingLeft: 'env(safe-area-inset-left, 0px)',
@@ -103,24 +115,24 @@ export default function MobileBottomDock() {
       <div className="max-w-lg mx-auto px-2 h-15 grid grid-cols-5 items-center">
         {/* 1. Home */}
         <Link
-          to="/"
-          className={`flex flex-col items-center justify-center gap-0.5 py-1 text-[10.5px] font-bold ${
-            isHome ? 'text-[#D33401]' : 'text-[#747878]'
+          to={homeTarget}
+          className={`flex flex-col items-center justify-center gap-0.5 py-1 text-[10.5px] font-bold no-underline ${
+            isHome && !isMenu ? 'text-[#E85D04]' : 'text-[#71717A]'
           }`}
         >
           <Home className="w-5 h-5" />
           <span>Home</span>
         </Link>
 
-        {/* 2. Search */}
+        {/* 2. Menu */}
         <Link
-          to="/search"
-          className={`flex flex-col items-center justify-center gap-0.5 py-1 text-[10.5px] font-bold ${
-            isSearch ? 'text-[#D33401]' : 'text-[#747878]'
+          to={menuTarget}
+          className={`flex flex-col items-center justify-center gap-0.5 py-1 text-[10.5px] font-bold no-underline ${
+            isMenu ? 'text-[#E85D04]' : 'text-[#71717A]'
           }`}
         >
-          <Search className="w-5 h-5" />
-          <span>Search</span>
+          <UtensilsCrossed className="w-5 h-5" />
+          <span>Menu</span>
         </Link>
 
         {/* 3. Center Raised Scan QR FAB */}
@@ -129,11 +141,11 @@ export default function MobileBottomDock() {
             type="button"
             onClick={() => setScannerOpen(true)}
             aria-label="Scan restaurant or table QR code"
-            className="w-12 h-12 rounded-full bg-[#D33401] hover:bg-[#b82d01] text-white border-[3px] border-white shadow-lg flex items-center justify-center active:scale-95 transition-transform cursor-pointer"
+            className="w-12 h-12 rounded-full bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] hover:from-[#F26B0A] hover:to-[#D93F04] text-white border-[3px] border-white shadow-lg flex items-center justify-center active:scale-95 transition-transform cursor-pointer"
           >
             <QrCode className="w-5 h-5 text-white" />
           </button>
-          <span className="text-[10px] font-extrabold text-[#D33401] mt-0.5">Scan QR</span>
+          <span className="text-[10px] font-extrabold text-[#E85D04] mt-0.5">Scan QR</span>
         </div>
 
         {/* 4. Cart */}
@@ -141,14 +153,14 @@ export default function MobileBottomDock() {
           type="button"
           onClick={() => setCartDrawerOpen(true)}
           aria-label={`Open cart (${totalItems} items)`}
-          className={`relative flex flex-col items-center justify-center gap-0.5 py-1 text-[10.5px] font-bold hover:text-[#D33401] cursor-pointer ${
-            isCart ? 'text-[#D33401]' : 'text-[#747878]'
+          className={`relative flex flex-col items-center justify-center gap-0.5 py-1 text-[10.5px] font-bold hover:text-[#E85D04] cursor-pointer ${
+            isCart ? 'text-[#E85D04]' : 'text-[#71717A]'
           }`}
         >
           <div className="relative">
-            <ShoppingBag className="w-5 h-5" />
+            <ShoppingCart className="w-5 h-5" />
             {totalItems > 0 && (
-              <span className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#D33401] text-[9.5px] font-black text-white flex items-center justify-center">
+              <span className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] text-[9.5px] font-black text-white flex items-center justify-center tabular-nums">
                 {totalItems > 99 ? '99+' : totalItems}
               </span>
             )}
@@ -156,11 +168,11 @@ export default function MobileBottomDock() {
           <span>Cart</span>
         </button>
 
-        {/* 5. Profile / Orders */}
+        {/* 5. Profile */}
         <Link
           to="/profile"
-          className={`flex flex-col items-center justify-center gap-0.5 py-1 text-[10.5px] font-bold ${
-            isProfile ? 'text-[#D33401]' : 'text-[#747878]'
+          className={`flex flex-col items-center justify-center gap-0.5 py-1 text-[10.5px] font-bold no-underline ${
+            isProfile ? 'text-[#E85D04]' : 'text-[#71717A]'
           }`}
         >
           <User className="w-5 h-5" />

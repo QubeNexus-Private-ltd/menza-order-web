@@ -68,8 +68,11 @@ export const ORDER_STATUS_RANKS: Record<string, number> = {
   cooking: 2,
   in_preparation: 2,
   ready: 3,
-  served: 4,
+  out_for_delivery: 4,
+  dispatched: 4,
+  served: 5,
   delivered: 5,
+  picked_up: 5,
   completed: 5,
   settled: 5,
   cancelled: 99,
@@ -94,6 +97,7 @@ export function isTerminalOrderStatus(status?: string | null): boolean {
     key === 'rejected' ||
     key === 'served' ||
     key === 'delivered' ||
+    key === 'picked_up' ||
     key === 'completed' ||
     key === 'settled'
   );

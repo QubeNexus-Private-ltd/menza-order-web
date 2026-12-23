@@ -110,7 +110,7 @@ export default function OrdersPage() {
           type="button"
           onClick={() => setTab('active')}
           className={`px-4 py-2 rounded-lg text-xs font-extrabold cursor-pointer transition-colors ${
-            tab === 'active' ? 'bg-white text-[#D33401] shadow-2xs' : 'text-[#52525B]'
+            tab === 'active' ? 'bg-white text-[#E85D04] shadow-2xs' : 'text-[#52525B]'
           }`}
         >
           Active ({activeList.length})
@@ -128,7 +128,7 @@ export default function OrdersPage() {
 
       {visibleList.length === 0 ? (
         <div className="rounded-3xl bg-white border border-[#EAE5DC] p-10 text-center space-y-3">
-          <Package className="w-10 h-10 text-[#D33401] mx-auto" />
+          <Package className="w-10 h-10 text-[#E85D04] mx-auto" />
           <h2 className="text-base font-black text-[#18181B]">
             {tab === 'active' ? 'No Active Orders Right Now' : 'No Past Orders Found'}
           </h2>
@@ -137,7 +137,7 @@ export default function OrdersPage() {
           </p>
           <Link
             to="/"
-            className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#D33401] text-white text-xs font-extrabold"
+            className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] hover:from-[#F26B0A] hover:to-[#D93F04] text-white text-xs font-extrabold shadow-xs"
           >
             <ShoppingBag className="w-4 h-4" />
             <span>Explore Restaurants</span>
@@ -205,7 +205,7 @@ export default function OrdersPage() {
                       <button
                         type="button"
                         onClick={() => void reorderItems(ord)}
-                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#D33401]/40 text-xs font-extrabold text-[#D33401] hover:bg-[#FFF1EC] cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E85D04]/40 text-xs font-extrabold text-[#E85D04] hover:bg-[#FFF4EC] cursor-pointer"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                         <span>Buy Again</span>
@@ -224,7 +224,7 @@ export default function OrdersPage() {
                     <button
                       type="button"
                       onClick={() => navigate(`/track/${orderId}`)}
-                      className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-xs font-extrabold cursor-pointer"
+                      className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] hover:from-[#F26B0A] hover:to-[#D93F04] text-white text-xs font-extrabold cursor-pointer shadow-xs"
                     >
                       <span>{isTerminalOrderStatus(status) ? 'View Summary' : 'Track Live'}</span>
                       {isTerminalOrderStatus(status) ? (

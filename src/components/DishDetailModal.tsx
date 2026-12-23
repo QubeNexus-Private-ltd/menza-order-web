@@ -136,13 +136,13 @@ export default function DishDetailModal({ item, onClose, onAdd }: DishDetailModa
               </span>
               {prepTime && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#747878] bg-[#FAF7F2] px-2 py-0.5 rounded-full border border-[#EAE5DC]">
-                  <Clock className="w-3 h-3 text-[#D33401]" />
+                  <Clock className="w-3 h-3 text-[#E85D04]" />
                   {prepTime}
                 </span>
               )}
-              {item.categoryName && (
-                <span className="text-[11px] font-bold text-[#747878] uppercase tracking-wider">
-                  {item.categoryName}
+              {api.formatServingUnitLabel(item) && (
+                <span className="inline-flex items-center text-[11px] font-bold text-[#747878] bg-[#FAF7F2] px-2 py-0.5 rounded-full border border-[#EAE5DC]">
+                  {api.formatServingUnitLabel(item)}
                 </span>
               )}
             </div>
@@ -171,7 +171,7 @@ export default function DishDetailModal({ item, onClose, onAdd }: DishDetailModa
                       onClick={() => setSelectedVariant(v)}
                       className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                         active
-                          ? 'border-[#D33401] bg-[#FFF1EC]/70'
+                          ? 'border-[#E85D04] bg-[#FFF4EC]/70'
                           : 'border-[#EAE5DC] bg-white hover:bg-[#FAF7F2]'
                       }`}
                     >
@@ -208,7 +208,7 @@ export default function DishDetailModal({ item, onClose, onAdd }: DishDetailModa
                       onClick={() => toggleModifier(mod)}
                       className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                         checked
-                          ? 'border-[#D33401] bg-[#FFF1EC]/60'
+                          ? 'border-[#E85D04] bg-[#FFF4EC]/60'
                           : 'border-[#EAE5DC] bg-white hover:bg-[#FAF7F2]'
                       }`}
                     >
@@ -228,7 +228,7 @@ export default function DishDetailModal({ item, onClose, onAdd }: DishDetailModa
           {/* Kitchen Note */}
           <div>
             <label className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#52525B] mb-1.5">
-              <Utensils className="w-3.5 h-3.5 text-[#D33401]" />
+              <Utensils className="w-3.5 h-3.5 text-[#E85D04]" />
               <span>Special Kitchen Instructions (Optional)</span>
             </label>
             <textarea
@@ -237,7 +237,7 @@ export default function DishDetailModal({ item, onClose, onAdd }: DishDetailModa
               value={cookingInstruction}
               onChange={(e) => setCookingInstruction(e.target.value)}
               placeholder="e.g. Less spicy, no onion/garlic, pack chutney separately..."
-              className="w-full rounded-xl border border-[#E0DDD8] bg-[#FAF7F2] px-3.5 py-2.5 text-base sm:text-xs text-[#18181B] placeholder:text-[#747878] focus:border-[#D33401] focus:bg-white focus:outline-none resize-none"
+              className="w-full rounded-xl border border-[#E0DDD8] bg-[#FAF7F2] px-3.5 py-2.5 text-base sm:text-xs text-[#18181B] placeholder:text-[#747878] focus:border-[#E85D04] focus:bg-white focus:outline-none resize-none"
             />
           </div>
         </div>
@@ -252,7 +252,7 @@ export default function DishDetailModal({ item, onClose, onAdd }: DishDetailModa
               type="button"
               onClick={() => setQuantity((q) => Math.max(1, q - 1))}
               aria-label="Decrease quantity"
-              className="w-10 h-10 flex items-center justify-center text-[#18181B] hover:text-[#D33401] cursor-pointer"
+              className="w-10 h-10 flex items-center justify-center text-[#18181B] hover:text-[#E85D04] cursor-pointer"
             >
               <Minus className="w-4 h-4" />
             </button>
@@ -261,7 +261,7 @@ export default function DishDetailModal({ item, onClose, onAdd }: DishDetailModa
               type="button"
               onClick={() => setQuantity((q) => q + 1)}
               aria-label="Increase quantity"
-              className="w-10 h-10 flex items-center justify-center text-[#18181B] hover:text-[#D33401] cursor-pointer"
+              className="w-10 h-10 flex items-center justify-center text-[#18181B] hover:text-[#E85D04] cursor-pointer"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -271,7 +271,7 @@ export default function DishDetailModal({ item, onClose, onAdd }: DishDetailModa
             type="button"
             disabled={submitting}
             onClick={() => void handleConfirm()}
-            className="flex-1 h-11 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-xs sm:text-sm font-extrabold shadow-sm cursor-pointer disabled:opacity-60"
+            className="flex-1 h-11 rounded-xl bg-[#E85D04] hover:bg-[#D94E04] text-white text-xs sm:text-sm font-extrabold shadow-sm cursor-pointer disabled:opacity-60"
           >
             Add Item — ₹{totalPrice.toFixed(0)}
           </button>

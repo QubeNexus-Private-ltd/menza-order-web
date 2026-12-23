@@ -20,12 +20,27 @@ export interface UnifiedPlaceResult {
  * Shared debounced place search hook using Google Places/Geocoder when available,
  * automatically falling back to free OpenStreetMap Nominatim search.
  */
-export function usePlaceSearch(googleBundle?: { places?: any; geocoding?: any } | null) {
+export function usePlaceSearch(
+  googleBundle?: { places?: any; geocoding?: any } | null,
+  locationBias?: { lat: number; lng: number } | null
+) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<UnifiedPlaceResult[]>([]);
   const [searching, setSearching] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const sessionTokenRef = useRef<any>(null);
+  const locationBiasRef = useRef(locationBias);
+  locationBiasRef.current = locationBias;
+
+  const getOrCreateSessionToken = () => {
+    if (sessionTokenRef.current) return sessionTokenRef.current;
+    const TokenCtor = googleBundle?.places?.AutocompleteSessionToken;
+    if (TokenCtor) {
+      sessionTokenRef.current = new TokenCtor();
+    }
+    return sessionTokenRef.current;
+  };
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -36,6 +51,7 @@ export function usePlaceSearch(googleBundle?: { places?: any; geocoding?: any } 
 
     if (trimmed.length < 2) {
       if (abortRef.current) abortRef.current.abort();
+      sessionTokenRef.current = null;
       setResults([]);
       setSearching(false);
       return;
@@ -53,7 +69,12 @@ export function usePlaceSearch(googleBundle?: { places?: any; geocoding?: any } 
           const gItems = await searchPlacesGoogle(
             googleBundle?.places || null,
             googleBundle?.geocoding || null,
-            trimmed
+            trimmed,
+            {
+              sessionToken: getOrCreateSessionToken(),
+              regionCodes: ['in'],
+              locationBias: locationBiasRef.current,
+            }
           );
           mapped = gItems.map((it) => ({
             id: it.id,
@@ -109,12 +130,16 @@ export function usePlaceSearch(googleBundle?: { places?: any; geocoding?: any } 
     }
     if (item.googleItem) {
       const resolved = await resolveGooglePlaceSuggestion(item.googleItem);
+      // Session is concluded once Place Details (fetchFields) completes
+      sessionTokenRef.current = null;
       if (resolved) return resolved;
     }
+    sessionTokenRef.current = null;
     return null;
   };
 
   const clear = () => {
+    sessionTokenRef.current = null;
     setQuery('');
     setResults([]);
     setSearching(false);

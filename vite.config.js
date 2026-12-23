@@ -31,5 +31,19 @@ export default defineConfig(({ mode }) => {
       port: Number(env.PORT || env.VITE_PORT) || 3000,
       open: true,
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            'vendor-react': ['react', 'react-dom', 'react-router-dom'],
+            'vendor-motion': ['framer-motion'],
+            'vendor-icons': ['lucide-react'],
+            'vendor-maps': ['leaflet'],
+            'vendor-qr': ['html5-qrcode'],
+            'vendor-signalr': ['@microsoft/signalr'],
+          },
+        },
+      },
+    },
   };
 });

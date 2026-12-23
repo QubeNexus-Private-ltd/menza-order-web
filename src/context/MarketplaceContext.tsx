@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import * as api from '../services/api';
+import { ENV } from '../config/env';
 import * as signalrService from '../services/signalr';
 import { logger } from '../services/logger';
 import { Order, MenuItem } from '../types';
@@ -70,6 +71,8 @@ interface MarketplaceContextValue {
   activeTableId: string | number | null;
   catalogLoading: boolean;
   catalogError: 'network' | 'invalid' | null;
+  menuSearchQuery: string;
+  setMenuSearchQuery: (q: string) => void;
   loadRestaurantCatalog: (
     encId: string,
     tableId?: string | number | null,
@@ -126,7 +129,19 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [preferredOrderMode, setPreferredOrderMode] = useState<OrderModeIntent>('delivery');
+  const [preferredOrderMode, setPreferredOrderModeState] = useState<OrderModeIntent>(() => {
+    try {
+      const raw = sessionStorage.getItem('menza_preferred_order_mode');
+      if (raw === 'dinein' || raw === 'delivery' || raw === 'takeaway') return raw;
+    } catch {}
+    return 'delivery';
+  });
+  const setPreferredOrderMode = useCallback((mode: OrderModeIntent) => {
+    setPreferredOrderModeState(mode);
+    try {
+      sessionStorage.setItem('menza_preferred_order_mode', mode);
+    } catch {}
+  }, []);
   const [customerLocation, setCustomerLocationState] = useState<CustomerLocationState | null>(() =>
     api.getLastCustomerLocation()
   );
@@ -148,6 +163,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const [activeTableId, setActiveTableId] = useState<string | number | null>(null);
   const [catalogLoading, setCatalogLoading] = useState<boolean>(false);
   const [catalogError, setCatalogError] = useState<'network' | 'invalid' | null>(null);
+  const [menuSearchQuery, setMenuSearchQuery] = useState<string>('');
 
   // Cart state
   const [cart, setCart] = useState<any>(null);
@@ -327,7 +343,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         // Fetch store profile (including activeTable & operating status)
         try {
           const prof = await api.getStoreProfile(
-            cleanEnc,
+            data.encryptedRestaurantId || cleanEnc,
             data.restaurantId,
             tableId ? String(tableId) : null,
             tableId ? String(tableId) : null
@@ -345,11 +361,13 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         }
 
         if (options.navigateToStore) {
+          const baseStorePath =
+            !ENV.ENABLE_MARKETPLACE_LANDING && data.storeSlug
+              ? `/${encodeURIComponent(data.storeSlug)}`
+              : `/store/${encodeURIComponent(data.encryptedRestaurantId || cleanEnc)}`;
           const targetPath = tableId
-            ? `/store/${encodeURIComponent(data.encryptedRestaurantId || cleanEnc)}/table/${encodeURIComponent(
-                String(tableId)
-              )}`
-            : `/store/${encodeURIComponent(data.encryptedRestaurantId || cleanEnc)}`;
+            ? `${baseStorePath}/table/${encodeURIComponent(String(tableId))}`
+            : baseStorePath;
           navigate(targetPath);
         }
 
@@ -841,6 +859,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         activeTableId,
         catalogLoading,
         catalogError,
+        menuSearchQuery,
+        setMenuSearchQuery,
         loadRestaurantCatalog,
         clearActiveStore,
         cart,

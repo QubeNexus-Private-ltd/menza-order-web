@@ -41,7 +41,7 @@ export default function ReplaceCartModal() {
           Your cart currently contains dishes from{' '}
           <strong className="text-[#18181B]">{replaceCartConflict.existingRestaurantName}</strong>.
           Do you want to discard that selection and add dishes from{' '}
-          <strong className="text-[#D33401]">
+          <strong className="text-[#E85D04]">
             {replaceCartConflict.pendingAddition.targetRestaurantName}
           </strong>
           ?
@@ -58,7 +58,7 @@ export default function ReplaceCartModal() {
           <button
             type="button"
             onClick={() => void confirmReplaceCart()}
-            className="flex-1 py-2.5 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-xs font-extrabold text-white inline-flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+            className="flex-1 py-2.5 rounded-xl bg-[#E85D04] hover:bg-[#D94E04] text-xs font-extrabold text-white inline-flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
           >
             <ShoppingBag className="w-3.5 h-3.5" />
             <span>Replace Cart</span>

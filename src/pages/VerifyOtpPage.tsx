@@ -174,7 +174,7 @@ export default function VerifyOtpPage() {
             type="button"
             disabled={resendSeconds > 0 || resending}
             onClick={() => void handleResendOtp()}
-            className="inline-flex items-center gap-1.5 font-extrabold text-[#D33401] hover:underline disabled:text-[#9CA3AF] disabled:no-underline cursor-pointer disabled:cursor-default"
+            className="inline-flex items-center gap-1.5 font-extrabold text-[#E85D04] hover:underline disabled:text-[#9CA3AF] disabled:no-underline cursor-pointer disabled:cursor-default"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${resending ? 'animate-spin' : ''}`} />
             <span>
@@ -190,7 +190,7 @@ export default function VerifyOtpPage() {
     >
       <div className="space-y-6">
         <div className="space-y-1.5">
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF1EC] border border-[#FFDCD0] px-2.5 py-1 text-[11px] font-bold text-[#D33401]">
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF4EC] border border-[#F7DEC9] px-2.5 py-1 text-[11px] font-bold text-[#E85D04]">
             <KeyRound className="w-3 h-3" />
             <span>SMS Verification</span>
           </div>
@@ -221,13 +221,13 @@ export default function VerifyOtpPage() {
                       digit
                         ? 'border-[#18181B] bg-white text-[#18181B] shadow-2xs'
                         : isCursor
-                        ? 'border-[#D33401] bg-white ring-2 ring-[#D33401]/15 text-[#18181B]'
+                        ? 'border-[#E85D04] bg-white ring-2 ring-[#E85D04]/15 text-[#18181B]'
                         : 'border-[#E0DDD8] bg-[#FAF7F2] text-[#9CA3AF]'
                     }`}
                   >
                     {digit ||
                       (isCursor ? (
-                        <span className="w-0.5 h-5 bg-[#D33401] animate-pulse rounded-full" />
+                        <span className="w-0.5 h-5 bg-[#E85D04] animate-pulse rounded-full" />
                       ) : (
                         '•'
                       ))}
@@ -265,7 +265,7 @@ export default function VerifyOtpPage() {
           <button
             type="submit"
             disabled={loading || otp.replace(/\D/g, '').length < 4}
-            className="w-full h-12 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-sm shadow-[#D33401]/20 cursor-pointer disabled:opacity-50 transition-colors"
+            className="w-full h-12 rounded-xl bg-[#E85D04] hover:bg-[#D94E04] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-sm shadow-[#E85D04]/20 cursor-pointer disabled:opacity-50 transition-colors"
           >
             {loading ? (
               <>

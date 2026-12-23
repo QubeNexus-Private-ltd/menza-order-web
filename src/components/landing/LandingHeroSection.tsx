@@ -105,6 +105,7 @@ export default function LandingHeroSection({
           alt={`${currentMode.label} dining atmosphere`}
           loading="eager"
           decoding="async"
+          fetchPriority="high"
           onError={() => {
             if (!heroImgFailed) setHeroImgFailed(true);
           }}
@@ -116,24 +117,24 @@ export default function LandingHeroSection({
         />
       </div>
 
-      {/* Foreground Content Container (max-w 1320px desktop, compact padding on 360px+ mobile) */}
+      {/* Foreground Content Container (compact mobile app-first hero, editorial desktop layout) */}
       <motion.div
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3, ease: 'easeOut' }}
-        className="relative max-w-[1320px] mx-auto px-4 sm:px-6 py-6 sm:py-11 lg:py-14"
+        className="relative max-w-[1320px] mx-auto px-4 sm:px-6 py-4 sm:py-10 lg:py-12"
       >
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-end">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-10 items-end">
           {/* Left Editorial Column */}
-          <div className="lg:col-span-8 flex flex-col items-start gap-4">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 backdrop-blur-md border border-white/15 text-[10.5px] sm:text-[11px] font-bold uppercase tracking-[0.12em] text-amber-200 whitespace-nowrap max-w-full">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#D33401] shrink-0" />
+          <div className="lg:col-span-8 flex flex-col items-start gap-3 sm:gap-4">
+            <div className="hidden sm:inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 backdrop-blur-md border border-white/15 text-[11px] font-bold uppercase tracking-[0.12em] text-amber-200 whitespace-nowrap max-w-full">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#E85D04] shrink-0" />
               <span className="truncate">Direct Ordering · Zero Menu Markups</span>
             </div>
 
             {/* Dine-In / Delivery / Takeaway Segmented Selector */}
             <div
-              className="inline-grid grid-cols-3 bg-black/40 backdrop-blur-md p-1 rounded-2xl border border-white/15 w-full sm:w-fit"
+              className="inline-grid grid-cols-3 bg-black/45 backdrop-blur-md p-1 rounded-2xl border border-white/15 w-full sm:w-fit"
               role="tablist"
               aria-label="Select ordering mode"
             >
@@ -150,7 +151,7 @@ export default function LandingHeroSection({
                       setHeroImgFailed(false);
                       onSelectMode(key);
                     }}
-                    className={`px-3 sm:px-5 py-2 rounded-xl flex items-center justify-center gap-1.5 sm:gap-2 text-xs sm:text-[13px] transition-all cursor-pointer whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                    className={`min-h-[40px] px-2.5 sm:px-5 py-2 rounded-xl flex items-center justify-center gap-1.5 sm:gap-2 text-xs sm:text-[13px] transition-all cursor-pointer whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
                       active
                         ? 'bg-white text-[#18181B] font-extrabold shadow-md'
                         : 'text-white/85 hover:text-white hover:bg-white/10 font-semibold'
@@ -159,19 +160,19 @@ export default function LandingHeroSection({
                     {key === 'dinein' && (
                       <QrCode
                         className="w-3.5 h-3.5 shrink-0"
-                        style={{ color: active ? '#D33401' : 'currentColor' }}
+                        style={{ color: active ? '#E85D04' : 'currentColor' }}
                       />
                     )}
                     {key === 'delivery' && (
                       <Bike
                         className="w-3.5 h-3.5 shrink-0"
-                        style={{ color: active ? '#D33401' : 'currentColor' }}
+                        style={{ color: active ? '#E85D04' : 'currentColor' }}
                       />
                     )}
                     {key === 'takeaway' && (
                       <ShoppingBag
                         className="w-3.5 h-3.5 shrink-0"
-                        style={{ color: active ? '#D33401' : 'currentColor' }}
+                        style={{ color: active ? '#E85D04' : 'currentColor' }}
                       />
                     )}
                     <span>{cfg.label}</span>
@@ -181,58 +182,60 @@ export default function LandingHeroSection({
             </div>
 
             {/* Display Serif Headline */}
-            <div className="space-y-2.5 max-w-2xl">
-              <h1 className="font-display text-[28px] sm:text-5xl lg:text-[52px] font-bold tracking-[-0.025em] leading-[1.08] text-white">
+            <div className="space-y-1.5 sm:space-y-2.5 max-w-2xl">
+              <h1 className="font-display text-[26px] sm:text-5xl lg:text-[52px] font-bold tracking-[-0.025em] leading-[1.08] text-white">
                 {currentMode.leadText}{' '}
                 <span className="italic font-semibold text-amber-200">{currentMode.serifAccent}</span>
               </h1>
-              <p className="text-[13px] sm:text-base text-stone-200/90 max-w-xl leading-relaxed">
+              <p className="hidden sm:block text-base text-stone-200/90 max-w-xl leading-relaxed">
                 {currentMode.subtitle}
               </p>
             </div>
 
-            {/* Primary CTAs: Prominent Scan Table QR + Mode Action + Store Link */}
-            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 pt-1">
-              <button
-                type="button"
-                onClick={onOpenScanner}
-                className="h-11 sm:h-12 px-5 sm:px-6 rounded-2xl bg-[#D33401] hover:bg-[#b82d01] text-white font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-[0_12px_28px_-8px_rgba(211,52,1,0.65)] transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
-              >
-                <Camera className="w-4 h-4 shrink-0" />
-                <span>Scan Table QR</span>
-              </button>
+            {/* Primary CTAs: Focused 2-action mobile row + discreet Store Link trigger */}
+            <div className="w-full sm:w-auto flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 pt-0.5">
+              <div className="grid grid-cols-2 sm:flex items-center gap-2.5 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={onOpenScanner}
+                  className={`h-12 px-4 sm:px-6 rounded-2xl font-extrabold text-[13px] sm:text-sm inline-flex items-center justify-center gap-2 transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                    selectedMode === 'dinein'
+                      ? 'col-span-2 sm:col-span-1 bg-[#E85D04] hover:bg-[#D94E04] text-white shadow-[0_12px_28px_-8px_rgba(232,93,4,0.65)]'
+                      : 'bg-white/12 hover:bg-white/20 backdrop-blur-md border border-white/25 text-white'
+                  }`}
+                >
+                  <Camera className="w-4 h-4 shrink-0" />
+                  <span>Scan Table QR</span>
+                </button>
 
-              {selectedMode !== 'dinein' ? (
-                <button
-                  type="button"
-                  onClick={onExploreKitchens}
-                  className="h-11 sm:h-12 px-5 rounded-2xl bg-white hover:bg-[#FAF7F2] text-[#18181B] font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
-                >
-                  <span>{currentMode.ctaLabel}</span>
-                  <ArrowRight className="w-4 h-4 text-[#D33401]" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onExploreKitchens}
-                  className="h-11 sm:h-12 px-5 rounded-2xl bg-white/12 hover:bg-white/20 backdrop-blur-md border border-white/25 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                >
-                  <span>Explore Nearby Kitchens</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              )}
+                {selectedMode !== 'dinein' ? (
+                  <button
+                    type="button"
+                    onClick={onExploreKitchens}
+                    className="h-12 px-4 sm:px-5 rounded-2xl bg-[#E85D04] hover:bg-[#D94E04] text-white font-extrabold text-[13px] sm:text-sm inline-flex items-center justify-center gap-1.5 shadow-[0_12px_28px_-8px_rgba(232,93,4,0.65)] transition-colors cursor-pointer"
+                  >
+                    <span className="truncate">{selectedMode === 'delivery' ? 'Order Nearby' : 'Pickup Menu'}</span>
+                    <ArrowRight className="w-4 h-4 shrink-0" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onExploreKitchens}
+                    className="hidden sm:inline-flex h-12 px-5 rounded-2xl bg-white/12 hover:bg-white/20 backdrop-blur-md border border-white/25 text-white font-bold text-sm items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <span>Explore Nearby Kitchens</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
 
               <button
                 type="button"
                 onClick={() => setShowLinkBox((p) => !p)}
-                className={`h-11 sm:h-12 px-4 rounded-2xl border font-bold text-xs inline-flex items-center gap-1.5 backdrop-blur-md transition-colors cursor-pointer ${
-                  showLinkBox
-                    ? 'bg-white text-[#18181B] border-white'
-                    : 'bg-black/30 hover:bg-black/45 border-white/25 text-white'
-                }`}
+                className="self-start sm:self-auto inline-flex items-center gap-1.5 text-[11.5px] sm:text-xs font-bold text-white/80 hover:text-white py-1 sm:h-12 sm:px-4 sm:rounded-2xl sm:border sm:border-white/25 sm:bg-black/30 sm:hover:bg-black/45 transition-colors cursor-pointer"
               >
-                <Link2 className="w-3.5 h-3.5" />
-                <span>{showLinkBox ? 'Close Link' : 'Store Link / ID'}</span>
+                <Link2 className="w-3.5 h-3.5 text-amber-200 sm:text-current" />
+                <span>{showLinkBox ? 'Hide link input' : 'Have a store link or table code?'}</span>
               </button>
             </div>
 
@@ -240,7 +243,7 @@ export default function LandingHeroSection({
             {showLinkBox && (
               <form
                 onSubmit={(e) => onSubmitLink(e)}
-                className="p-2.5 rounded-2xl bg-black/45 backdrop-blur-md border border-white/20 flex flex-col gap-2 max-w-xl"
+                className="w-full p-2.5 rounded-2xl bg-black/50 backdrop-blur-md border border-white/20 flex flex-col gap-2 max-w-xl"
               >
                 <div className="flex items-center gap-2">
                   <input
@@ -263,7 +266,7 @@ export default function LandingHeroSection({
                   <button
                     type="submit"
                     disabled={submittingLink}
-                    className="h-10 px-4 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-xs font-extrabold text-white inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors disabled:opacity-60"
+                    className="h-10 px-4 rounded-xl bg-[#E85D04] hover:bg-[#D94E04] text-xs font-extrabold text-white inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors disabled:opacity-60"
                   >
                     <span>{submittingLink ? 'Opening...' : 'Open'}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -274,9 +277,9 @@ export default function LandingHeroSection({
             )}
           </div>
 
-          {/* Right Editorial Trust Card */}
-          <div className="lg:col-span-4">
-            <div className="rounded-3xl bg-white/10 backdrop-blur-xl border border-white/18 p-4 sm:p-5 space-y-3.5 shadow-[0_20px_50px_-15px_rgba(0,0,0,0.45)]">
+          {/* Right Editorial Trust Card (Desktop only - keeps mobile above-the-fold focused on food & QR) */}
+          <div className="hidden lg:block lg:col-span-4">
+            <div className="rounded-3xl bg-white/10 backdrop-blur-xl border border-white/18 p-5 space-y-3.5 shadow-[0_20px_50px_-15px_rgba(0,0,0,0.45)]">
               <div className="flex items-center justify-between border-b border-white/12 pb-2.5">
                 <span className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-amber-200">
                   The Menza Direct Standard
@@ -286,7 +289,7 @@ export default function LandingHeroSection({
 
               <div className="space-y-3 text-xs">
                 <div className="flex items-start gap-2.5">
-                  <div className="w-7 h-7 rounded-lg bg-[#D33401]/25 border border-[#D33401]/40 flex items-center justify-center shrink-0 mt-0.5">
+                  <div className="w-7 h-7 rounded-lg bg-[#E85D04]/25 border border-[#E85D04]/40 flex items-center justify-center shrink-0 mt-0.5">
                     <Receipt className="w-3.5 h-3.5 text-amber-200" />
                   </div>
                   <div>
@@ -302,9 +305,9 @@ export default function LandingHeroSection({
                     <Radio className="w-3.5 h-3.5 text-emerald-300" />
                   </div>
                   <div>
-                    <div className="font-extrabold text-white">Live SignalR Kitchen Tracking</div>
+                    <div className="font-extrabold text-white">Live Kitchen Order Tracking</div>
                     <p className="text-stone-300/90 text-[11.5px] leading-snug mt-0.5">
-                      Instant KOT confirmation, prep milestones, and live rider updates.
+                      Instant order confirmation, preparation updates, and live rider status.
                     </p>
                   </div>
                 </div>
@@ -314,9 +317,9 @@ export default function LandingHeroSection({
                     <ShieldCheck className="w-3.5 h-3.5 text-amber-200" />
                   </div>
                   <div>
-                    <div className="font-extrabold text-white">Verified GST &amp; Direct UPI</div>
+                    <div className="font-extrabold text-white">Direct UPI &amp; GST Invoices</div>
                     <p className="text-stone-300/90 text-[11.5px] leading-snug mt-0.5">
-                      Downloadable GST digital invoices with direct Cashfree &amp; merchant UPI.
+                      Fast UPI, card, or counter payment with downloadable itemized digital bills.
                     </p>
                   </div>
                 </div>

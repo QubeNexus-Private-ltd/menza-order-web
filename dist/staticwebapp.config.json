@@ -1,7 +1,7 @@
 {
   "navigationFallback": {
     "rewrite": "/index.html",
-    "exclude": ["/assets/*.{png,jpg,jpeg,gif,svg,webp,js,css}", "/favicon.ico"]
+    "exclude": ["/assets/*.{png,jpg,jpeg,gif,svg,webp,js,css}", "/favicon.ico", "/manifest.json", "/icon.svg"]
   },
   "mimeTypes": {
     ".json": "application/json",

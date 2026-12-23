@@ -164,10 +164,10 @@ export default function RestaurantCard({ restaurant: rest, onSelect }: Restauran
     <button
       type="button"
       onClick={() => onSelect(encId)}
-      className="group text-left bg-white rounded-[22px] border border-[#E0DDD8] overflow-hidden shadow-[0_2px_10px_-3px_rgba(25,23,21,0.05)] hover:shadow-[0_18px_38px_-14px_rgba(25,23,21,0.16)] hover:border-[#D33401]/45 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer flex flex-col h-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D33401]"
+      className="group text-left bg-white rounded-[22px] border border-[#E0DDD8] overflow-hidden shadow-[0_2px_10px_-3px_rgba(25,23,21,0.05)] hover:shadow-[0_18px_38px_-14px_rgba(25,23,21,0.16)] hover:border-[#E85D04]/45 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer flex flex-col h-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E85D04]"
     >
-      {/* Visual Header: Authentic Banner OR Neutral Branded Plate */}
-      <div className="relative aspect-[16/10] w-full bg-[#F3EFE8] overflow-hidden shrink-0 border-b border-[#EFECE6]">
+      {/* Visual Header: Authentic Banner OR Warm Editorial Monogram Plate */}
+      <div className="relative aspect-[16/9] sm:aspect-[16/10] w-full bg-[#F3EFE8] overflow-hidden shrink-0 border-b border-[#EFECE6]">
         {showAuthenticPhoto ? (
           <>
             <img
@@ -178,12 +178,12 @@ export default function RestaurantCard({ restaurant: rest, onSelect }: Restauran
               onError={() => setCandidateIdx((idx) => idx + 1)}
               className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500 ease-out"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#191715]/80 via-[#191715]/15 to-[#191715]/10 pointer-events-none" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#191715]/85 via-[#191715]/15 to-transparent pointer-events-none" />
           </>
         ) : (
-          <div className="w-full h-full bg-[#F4EFE6] flex flex-col items-center justify-center gap-2 px-4">
-            <div className="w-12 h-12 rounded-2xl bg-white border border-[#E0DDD8] shadow-2xs flex items-center justify-center relative">
-              <UtensilsCrossed className="w-5 h-5 text-[#D33401]" />
+          <div className="w-full h-full bg-gradient-to-br from-[#FFF5EF] via-[#FAF4EB] to-[#F1E7D8] flex flex-col items-center justify-center gap-2 px-4">
+            <div className="w-12 h-12 rounded-2xl bg-white border border-[#E5DDD2] shadow-xs flex items-center justify-center relative">
+              <UtensilsCrossed className="w-5 h-5 text-[#E85D04]" />
               <span className="absolute -bottom-1.5 -right-1.5 px-1.5 py-0.5 rounded-md bg-[#191715] text-white text-[9px] font-black tracking-wider">
                 {getRestaurantInitials(rest.restaurantName)}
               </span>
@@ -194,13 +194,13 @@ export default function RestaurantCard({ restaurant: rest, onSelect }: Restauran
           </div>
         )}
 
-        {/* Top Badges: Open/Closed & Rating */}
-        <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+        {/* Top-Left Status Badge (Prominent only when Closed or as subtle Open dot) */}
+        <div className="absolute top-3 left-3 flex items-center gap-2">
           <span
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-extrabold tracking-wide uppercase ${
               isOpen
-                ? 'bg-[#191715]/80 backdrop-blur-md text-white border border-white/15'
-                : 'bg-[#191715]/95 text-stone-200 border border-white/15'
+                ? 'bg-[#191715]/75 backdrop-blur-md text-white border border-white/15'
+                : 'bg-stone-900/95 text-stone-200 border border-white/15'
             }`}
           >
             <span
@@ -210,21 +210,14 @@ export default function RestaurantCard({ restaurant: rest, onSelect }: Restauran
             />
             {isOpen ? 'Open' : rest.operatingStatus || 'Closed'}
           </span>
-
-          {Number(rest.ratingAvg || 0) > 0 && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-700 text-white text-[11px] font-black shadow-sm">
-              <span>{Number(rest.ratingAvg).toFixed(1)}</span>
-              <Star className="w-2.5 h-2.5 fill-white text-white" />
-            </span>
-          )}
         </div>
 
-        {/* Bottom Metadata Overlay / Pill */}
+        {/* Bottom Metadata Bar: High-Contrast Delivery Offer + ETA/Distance Pill */}
         <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2">
           <span
-            className={`text-[11.5px] font-extrabold truncate px-2 py-0.5 rounded-md ${
+            className={`text-[11px] font-extrabold truncate px-2.5 py-1 rounded-lg ${
               showAuthenticPhoto
-                ? 'text-white drop-shadow-xs px-0'
+                ? 'bg-black/55 backdrop-blur-md text-white border border-white/15'
                 : 'bg-white/95 border border-[#E0DDD8] text-[#191715]'
             }`}
           >
@@ -232,7 +225,7 @@ export default function RestaurantCard({ restaurant: rest, onSelect }: Restauran
               (rest.isDineInEnabled !== false ? 'Dine-In QR Ready' : 'Counter Pickup')}
           </span>
 
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#191715]/80 backdrop-blur-sm text-white text-[10.5px] font-bold shrink-0">
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#191715]/85 backdrop-blur-md text-white text-[10.5px] font-bold shrink-0 border border-white/10">
             <Clock className="w-3 h-3 text-amber-200" />
             <span>
               ~{prepMins}m{hasDist ? ` · ${Number(rest.distanceKm).toFixed(1)} km` : ''}
@@ -241,19 +234,27 @@ export default function RestaurantCard({ restaurant: rest, onSelect }: Restauran
         </div>
       </div>
 
-      {/* Crisp Restaurant Body */}
-      <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-        <div className="space-y-1">
-          <div className="flex items-start justify-between gap-2">
-            <h3 className="font-display text-[17px] font-bold text-[#191715] tracking-[-0.015em] leading-snug line-clamp-1 group-hover:text-[#D33401] transition-colors">
+      {/* Crisp Restaurant Body (Rating anchored cleanly right next to Restaurant Name) */}
+      <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-2.5 sm:gap-3">
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-display text-[17px] font-bold text-[#191715] tracking-[-0.015em] leading-snug line-clamp-1 group-hover:text-[#E85D04] transition-colors">
               {rest.restaurantName}
             </h3>
-            <DietaryIndicator dietaryType={rest.dietaryType} />
+            {Number(rest.ratingAvg || 0) > 0 && (
+              <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg bg-emerald-700 text-white text-[11px] font-black shrink-0 shadow-2xs">
+                <span>{Number(rest.ratingAvg).toFixed(1)}</span>
+                <Star className="w-2.5 h-2.5 fill-white text-white" />
+              </span>
+            )}
           </div>
 
-          <p className="text-[13px] font-medium text-[#747878] line-clamp-1">
-            {cuisinesText}
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[12.5px] font-medium text-[#747878] line-clamp-1">
+              {cuisinesText}
+            </p>
+            <DietaryIndicator dietaryType={rest.dietaryType} />
+          </div>
 
           {(rest.address || rest.city) && (
             <p className="text-[11.5px] text-[#747878]/90 line-clamp-1 flex items-center gap-1">
@@ -264,20 +265,20 @@ export default function RestaurantCard({ restaurant: rest, onSelect }: Restauran
         </div>
 
         {/* Service Availability & View Menu CTA */}
-        <div className="flex items-center justify-between gap-2 pt-3 border-t border-[#F0ECE4]">
-          <div className="flex items-center gap-2 text-[11px] font-bold text-[#747878] min-w-0 truncate">
+        <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[#F0ECE4]">
+          <div className="flex items-center gap-1.5 text-[10.5px] font-bold min-w-0 truncate">
             {rest.isDineInEnabled !== false && (
-              <span className="inline-flex items-center gap-1 text-[#D33401]">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FFF4EC] text-[#E85D04]">
                 <Utensils className="w-3 h-3" />
                 Dine-In
               </span>
             )}
             {rest.isDeliveryEnabled && (
               <span
-                className={`inline-flex items-center gap-1 ${
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md ${
                   hasDist && rest.isWithinDeliveryRadius === false
-                    ? 'text-[#747878]'
-                    : 'text-blue-700'
+                    ? 'bg-stone-100 text-[#747878]'
+                    : 'bg-blue-50 text-blue-700'
                 }`}
               >
                 <Bike className="w-3 h-3" />
@@ -285,14 +286,14 @@ export default function RestaurantCard({ restaurant: rest, onSelect }: Restauran
               </span>
             )}
             {rest.isSelfPickupEnabled && (
-              <span className="inline-flex items-center gap-1 text-emerald-700">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700">
                 <ShoppingBag className="w-3 h-3" />
                 Takeaway
               </span>
             )}
           </div>
 
-          <span className="inline-flex items-center gap-1 text-[11.5px] font-extrabold text-[#191715] group-hover:text-[#D33401] shrink-0 transition-colors">
+          <span className="hidden sm:inline-flex items-center gap-1 text-[11.5px] font-extrabold text-[#191715] group-hover:text-[#E85D04] shrink-0 transition-colors">
             <span>View Menu</span>
             <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
           </span>

@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   Bell,
   ChevronDown,
+  ClipboardList,
+  Home,
   MapPin,
-  Package,
   QrCode,
   Search,
   User,
@@ -13,7 +14,9 @@ import {
   X,
 } from 'lucide-react';
 import { useMarketplace } from '../context/MarketplaceContext';
+import { ENV } from '../config/env';
 import { isTerminalOrderStatus, getEffectiveOrderStatus } from '@shared/orderStatus';
+import { cleanImageUrl } from './RestaurantCard';
 
 export default function MarketplaceNavbar() {
   const navigate = useNavigate();
@@ -27,15 +30,45 @@ export default function MarketplaceNavbar() {
     storeOperatingStatus,
     localOrders,
     activeOrder,
+    cartItems,
+    menuSearchQuery,
+    setMenuSearchQuery,
     setScannerOpen,
     setLocationModalOpen,
     setWaiterOpen,
   } = useMarketplace();
 
+  const [logoError, setLogoError] = useState(false);
+  const [searchBarOpen, setSearchBarOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
   const [searchInput, setSearchInput] = useState(() => {
     const q = new URLSearchParams(location.search).get('q');
     return q || '';
   });
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [catalog?.restaurantId, catalog?.logoUrl]);
+
+  // Support Ctrl/Cmd+K shortcut to open & focus header search cleanly
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchBarOpen(true);
+        setTimeout(() => searchInputRef.current?.focus(), 40);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  useEffect(() => {
+    if (searchBarOpen) {
+      setTimeout(() => searchInputRef.current?.focus(), 40);
+    }
+  }, [searchBarOpen]);
 
   useEffect(() => {
     const q = new URLSearchParams(location.search).get('q');
@@ -55,117 +88,199 @@ export default function MarketplaceNavbar() {
     return seen.size;
   })();
 
-  const isStoreContext =
-    Boolean(catalog) &&
-    (location.pathname.startsWith('/store') ||
-      location.pathname.startsWith('/dinein') ||
-      location.pathname === '/delivery' ||
-      location.pathname.startsWith('/addresses') ||
-      location.pathname === '/checkout' ||
-      location.pathname === '/cart');
+  const pLower = location.pathname.toLowerCase();
+  const isHomeRoute = pLower === '/';
+  const activeRestaurantName =
+    catalog?.restaurantName ||
+    cartItems?.[0]?.restaurantName ||
+    activeOrder?.restaurantName ||
+    localOrders?.[0]?.restaurantName ||
+    '';
+  const activeStoreSlug =
+    catalog?.storeSlug ||
+    (cartItems?.[0] as any)?.storeSlug ||
+    (activeOrder as any)?.storeSlug ||
+    '';
+  const activeEncRestId =
+    catalog?.encryptedRestaurantId ||
+    cartItems?.[0]?.encryptedRestaurantId ||
+    (activeOrder as any)?.encryptedRestaurantId ||
+    String(catalog?.restaurantId || cartItems?.[0]?.restaurantId || '');
+
+  const isStoreRoute =
+    pLower.startsWith('/store') ||
+    pLower.startsWith('/dinein') ||
+    (Boolean(activeStoreSlug) && pLower.startsWith(`/${String(activeStoreSlug).toLowerCase()}`)) ||
+    (isHomeRoute &&
+      Boolean(new URLSearchParams(location.search).get('r') || new URLSearchParams(location.search).get('encRestId'))) ||
+    pLower === '/delivery' ||
+    pLower.startsWith('/addresses') ||
+    pLower === '/checkout' ||
+    pLower === '/cart' ||
+    pLower.startsWith('/orders') ||
+    pLower.startsWith('/order/') ||
+    pLower.startsWith('/track') ||
+    pLower.startsWith('/bill') ||
+    pLower === '/profile';
+
+  const isStoreContext = Boolean(activeRestaurantName) && (isStoreRoute || !ENV.ENABLE_MARKETPLACE_LANDING);
+
+  const storeHomePath = activeStoreSlug
+    ? `/${encodeURIComponent(activeStoreSlug)}`
+    : activeEncRestId
+    ? `/store/${encodeURIComponent(activeEncRestId)}`
+    : '/';
 
   const isStoreOpen = storeOperatingStatus?.isCurrentlyOpen !== false;
   const tableDisplay =
     activeTable?.tableNumber || activeTable?.tableName || activeTableId || null;
 
+  const storeLogoSrc = !logoError ? cleanImageUrl(catalog?.logoUrl) : '';
+
+  const isOnMenuView =
+    pLower.startsWith('/store') ||
+    pLower.startsWith('/dinein') ||
+    (Boolean(activeStoreSlug) && pLower === `/${String(activeStoreSlug).toLowerCase()}`);
+  const isOnOrders = pLower.startsWith('/orders') || pLower.startsWith('/track') || pLower.startsWith('/bill');
+  const isOnProfile = pLower.startsWith('/profile') || pLower.startsWith('/signin') || pLower.startsWith('/addresses');
+
+  const showDeliverToStrip =
+    !tableDisplay &&
+    ((ENV.ENABLE_MARKETPLACE_LANDING && (isStoreContext || !isHomeRoute)) ||
+      (!ENV.ENABLE_MARKETPLACE_LANDING && isStoreContext && Boolean(catalog?.isDeliveryEnabled)));
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const q = searchInput.trim();
-    if (!q) {
-      navigate('/search');
+    if (ENV.ENABLE_MARKETPLACE_LANDING && !isStoreContext) {
+      const q = searchInput.trim();
+      navigate(q ? `/search?q=${encodeURIComponent(q)}` : '/search');
       return;
     }
-    navigate(`/search?q=${encodeURIComponent(q)}`);
+    if (isStoreContext && !isOnMenuView) {
+      navigate(storeHomePath);
+    }
   };
 
   return (
     <header
-      className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-[#E0DDD8] shadow-2xs"
+      className="sticky top-0 z-40 bg-white/98 backdrop-blur-md border-b border-[#EAE4DC] shadow-2xs"
       style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
     >
-      {/* Compact Horizontal App-Style Marketplace Navigation Bar */}
-      <div className="max-w-[1320px] mx-auto px-3 sm:px-6 h-16 flex items-center gap-2 sm:gap-3.5">
-        {/* Brand Logo -> Always returns to Marketplace Home */}
+      {/* Primary Navigation Row */}
+      <div className="max-w-7xl min-[1600px]:max-w-[1680px] mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2.5 sm:gap-4">
+        {/* Left: Active Restaurant Identity OR Brand */}
         <Link
-          to="/"
-          className="flex items-center gap-2 shrink-0 group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D33401] rounded-xl p-1"
-          aria-label="Menza Marketplace Home"
+          to={isStoreContext && !ENV.ENABLE_MARKETPLACE_LANDING ? storeHomePath : '/'}
+          className="flex items-center gap-2.5 min-w-0 shrink group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E85D04] rounded-xl p-1 no-underline"
+          aria-label={isStoreContext && activeRestaurantName ? activeRestaurantName : 'MenzaOrder Home'}
         >
-          <div className="w-9 h-9 rounded-xl bg-[#D33401] flex items-center justify-center text-white shadow-sm group-hover:bg-[#b82d01] transition-colors">
-            <UtensilsCrossed className="w-4.5 h-4.5" />
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#E85D04] border border-[#EAE5DC] overflow-hidden flex items-center justify-center text-white shadow-sm shrink-0">
+            {isStoreContext && storeLogoSrc ? (
+              <img
+                src={storeLogoSrc}
+                alt={activeRestaurantName || 'Store'}
+                onError={() => setLogoError(true)}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <UtensilsCrossed className="w-4.5 h-4.5" />
+            )}
           </div>
-          <div className="hidden sm:block leading-tight">
-            <div className="font-display text-[19px] font-bold tracking-tight text-[#191715] leading-none">
-              Menza<span className="text-[#D33401]">Order</span>
-            </div>
-            <div className="text-[9.5px] font-bold text-[#747878] uppercase tracking-[0.14em] mt-1">
-              Direct Dining &amp; Delivery
-            </div>
+          <div className="min-w-0 leading-tight">
+            {isStoreContext && activeRestaurantName ? (
+              <>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-display text-sm sm:text-base xl:text-[17px] font-black tracking-tight text-[#191715] leading-none truncate max-w-[140px] sm:max-w-[180px] lg:max-w-[200px] xl:max-w-[240px]">
+                    {activeRestaurantName}
+                  </span>
+                  <span
+                    className={`hidden xl:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-extrabold shrink-0 ${
+                      isStoreOpen
+                        ? 'bg-[#EFF7F2] text-[#2F4B37] border border-[#DCECE2]'
+                        : 'bg-red-50 text-red-700 border border-red-200'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        isStoreOpen ? 'bg-[#16A34A]' : 'bg-red-500'
+                      }`}
+                    />
+                    {isStoreOpen ? 'Open' : 'Closed'}
+                  </span>
+                </div>
+                <div className="text-[9.5px] font-bold text-[#71717A] tracking-[0.08em] mt-1 flex items-center gap-1.5 uppercase">
+                  {tableDisplay ? (
+                    <span className="text-[#E85D04] font-extrabold">Table {tableDisplay}</span>
+                  ) : (
+                    <span>Direct Restaurant Ordering</span>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="font-display text-base sm:text-[19px] font-black tracking-tight text-[#191715] leading-none">
+                  Menza<span className="text-[#E85D04]">Order</span>
+                </div>
+                <div className="text-[9.5px] font-bold text-[#71717A] uppercase tracking-[0.12em] mt-1">
+                  Direct Restaurant Ordering
+                </div>
+              </>
+            )}
           </div>
         </Link>
 
-        {/* Deliver-To Selector Pill */}
-        <button
-          type="button"
-          onClick={() => setLocationModalOpen(true)}
-          className="hidden md:flex items-center gap-2 rounded-xl border border-[#E0DDD8] bg-[#FAF7F2] hover:border-[#D33401]/45 px-3 py-1.5 text-left max-w-[210px] shrink-0 transition-colors cursor-pointer"
-          aria-label="Change delivery location"
+        {/* Center: Consistent Desktop Navigation Links (Home · Menu · Orders · Cart · Profile) */}
+        <nav
+          aria-label="Primary navigation"
+          className="hidden md:flex items-center gap-2 lg:gap-5 xl:gap-6"
         >
-          <MapPin className="w-4 h-4 text-[#D33401] shrink-0" />
-          <div className="min-w-0">
-            <div className="text-[10px] font-bold text-[#747878] leading-none">Deliver to</div>
-            <div className="text-xs font-extrabold text-[#191715] truncate flex items-center gap-0.5 mt-0.5">
-              <span className="truncate">
-                {customerLocation?.label || 'Set Delivery Area'}
-              </span>
-              <ChevronDown className="w-3 h-3 text-[#747878] shrink-0" />
-            </div>
-          </div>
-        </button>
-
-        {/* Global Search Bar (Restaurants + Dishes) */}
-        <form onSubmit={handleSearchSubmit} className="flex-1 min-w-0">
-          <div className="relative flex items-center">
-            <Search className="w-4 h-4 text-[#747878] absolute left-3 pointer-events-none" />
-            <input
-              type="text"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search restaurants, biryani, pizza, cafes..."
-              aria-label="Search restaurants and dishes"
-              className="w-full rounded-xl border border-[#E0DDD8] bg-[#FAF7F2] pl-9 pr-16 py-2 text-base sm:text-xs font-medium text-[#18181B] placeholder:text-[#747878] focus:border-[#D33401] focus:bg-white focus:outline-none"
-            />
-            {searchInput && (
-              <button
-                type="button"
-                onClick={() => setSearchInput('')}
-                aria-label="Clear search query"
-                className="absolute right-11 p-1 text-[#747878] hover:text-[#18181B]"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-            <button
-              type="submit"
-              aria-label="Run search"
-              className="absolute right-1.5 rounded-lg bg-[#D33401] hover:bg-[#b82d01] px-2.5 py-1 text-[11px] font-extrabold text-white transition-colors cursor-pointer"
-            >
-              Go
-            </button>
-          </div>
-        </form>
-
-        {/* Right Actions */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setScannerOpen(true)}
-            aria-label="Scan restaurant QR code"
-            className="hidden md:inline-flex items-center gap-1.5 rounded-xl border border-[#EAE5DC] bg-white hover:bg-[#FAF7F2] px-3 py-2 text-xs font-bold text-[#18181B] transition-colors cursor-pointer"
+          <Link
+            to={ENV.ENABLE_MARKETPLACE_LANDING ? '/' : storeHomePath}
+            className={`relative h-16 px-2 inline-flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold no-underline transition-colors ${
+              isHomeRoute && !isOnMenuView
+                ? 'text-[#E85D04]'
+                : 'text-[#52525B] hover:text-[#18181B]'
+            }`}
           >
-            <QrCode className="w-4 h-4 text-[#D33401]" />
-            <span className="hidden lg:inline">Scan QR</span>
-          </button>
+            <Home className="w-4 h-4" />
+            <span>Home</span>
+            {isHomeRoute && !isOnMenuView && (
+              <span className="absolute bottom-0 inset-x-1 h-[2.5px] rounded-full bg-[#E85D04]" />
+            )}
+          </Link>
+
+          <Link
+            to={storeHomePath}
+            className={`relative h-16 px-2 inline-flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold no-underline transition-colors ${
+              isOnMenuView ? 'text-[#E85D04]' : 'text-[#52525B] hover:text-[#18181B]'
+            }`}
+          >
+            <UtensilsCrossed className="w-4 h-4" />
+            <span>Menu</span>
+            {isOnMenuView && (
+              <span className="absolute bottom-0 inset-x-1 h-[2.5px] rounded-full bg-[#E85D04]" />
+            )}
+          </Link>
+
+          <Link
+            to="/orders"
+            className={`relative h-16 px-2 inline-flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold no-underline transition-colors ${
+              isOnOrders ? 'text-[#E85D04]' : 'text-[#52525B] hover:text-[#18181B]'
+            }`}
+          >
+            <div className="relative">
+              <ClipboardList className="w-4 h-4" />
+              {activeOrdersCount > 0 && (
+                <span className="absolute -top-1.5 -right-2 min-w-[15px] h-[15px] px-1 rounded-full bg-[#16A34A] text-[9px] font-black text-white flex items-center justify-center">
+                  {activeOrdersCount}
+                </span>
+              )}
+            </div>
+            <span>Orders</span>
+            {isOnOrders && (
+              <span className="absolute bottom-0 inset-x-1 h-[2.5px] rounded-full bg-[#E85D04]" />
+            )}
+          </Link>
 
           <Link
             to={savedCustomer ? '/profile' : '/signin'}
@@ -174,100 +289,171 @@ export default function MarketplaceNavbar() {
                 ? undefined
                 : { returnTo: `${location.pathname}${location.search}` }
             }
-            aria-label={savedCustomer ? 'Account profile' : 'Sign in'}
-            className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-[#EAE5DC] bg-white hover:bg-[#FAF7F2] px-3 py-2 text-xs font-bold text-[#18181B] transition-colors max-w-[140px] no-underline"
+            className={`relative h-16 px-2 inline-flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold no-underline transition-colors max-w-[96px] ${
+              isOnProfile ? 'text-[#E85D04]' : 'text-[#52525B] hover:text-[#18181B]'
+            }`}
           >
-            <User className="w-4 h-4 text-[#747878] shrink-0" />
+            <User className="w-4 h-4" />
             <span className="truncate">
-              {savedCustomer?.name ? savedCustomer.name.split(' ')[0] : 'Sign In'}
+              {savedCustomer?.name ? savedCustomer.name.split(' ')[0] : 'Profile'}
             </span>
-          </Link>
-
-          <Link
-            to="/orders"
-            aria-label="View your orders"
-            className="relative inline-flex items-center gap-1.5 rounded-xl border border-[#EAE5DC] bg-white hover:bg-[#FAF7F2] px-2.5 sm:px-3 py-2 text-xs font-bold text-[#18181B] transition-colors"
-          >
-            <Package className="w-4 h-4 text-[#747878]" />
-            <span className="hidden md:inline">Orders</span>
-            {activeOrdersCount > 0 && (
-              <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-600 text-[10px] font-black text-white">
-                {activeOrdersCount}
-              </span>
+            {isOnProfile && (
+              <span className="absolute bottom-0 inset-x-1 h-[2.5px] rounded-full bg-[#E85D04]" />
             )}
           </Link>
-        </div>
-      </div>
+        </nav>
 
-      {/* Mobile Location Sub-bar or Active Restaurant Context Breadcrumb */}
-      <div
-        className={`border-t border-[#ECE7DF] bg-[#FAF7F2] ${
-          isStoreContext ? '' : 'md:hidden'
-        }`}
-      >
-        <div className="max-w-[1320px] mx-auto px-3 sm:px-6 py-1.5 flex items-center justify-between gap-3 text-xs">
-          {isStoreContext ? (
-            <div className="flex items-center gap-2 min-w-0">
-              <button
-                type="button"
-                onClick={() => navigate('/')}
-                className="inline-flex items-center gap-1 font-bold text-[#747878] hover:text-[#D33401] shrink-0 cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>All Stores</span>
-              </button>
-              <span className="text-[#D4CFC7]">/</span>
-              <Link
-                to={`/store/${encodeURIComponent(
-                  catalog.encryptedRestaurantId || String(catalog.restaurantId || '')
-                )}`}
-                className="font-extrabold text-[#18181B] truncate hover:text-[#D33401]"
-              >
-                {catalog.restaurantName}
-              </Link>
-              <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
-                  isStoreOpen
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : 'bg-red-50 text-red-700 border border-red-200'
-                }`}
-              >
-                {isStoreOpen ? 'Open' : 'Closed'}
-              </span>
-              {tableDisplay && (
-                <span className="px-2 py-0.5 rounded-full bg-[#FFF1EC] border border-[#FFDCD0] text-[10px] font-extrabold text-[#D33401] shrink-0">
-                  Table {tableDisplay}
-                </span>
-              )}
-            </div>
-          ) : (
+        {/* Right Utility Cluster: Search · Alerts/Waiter · Scan QR */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setSearchBarOpen((v) => !v)}
+            aria-label="Search menu or restaurants"
+            title="Search (Ctrl+K)"
+            className={`w-9 h-9 rounded-full border flex items-center justify-center transition-colors cursor-pointer ${
+              searchBarOpen || menuSearchQuery
+                ? 'border-[#E85D04] bg-[#FFF5EE] text-[#E85D04]'
+                : 'border-[#EAE4DC] bg-white text-[#18181B] hover:border-[#E85D04]/50'
+            }`}
+          >
+            <Search className="w-4 h-4" />
+          </button>
+
+          {isStoreContext && tableDisplay ? (
             <button
               type="button"
-              onClick={() => setLocationModalOpen(true)}
-              className="flex md:hidden items-center gap-1.5 font-bold text-[#18181B] truncate cursor-pointer"
+              onClick={() => setWaiterOpen(true)}
+              aria-label="Call waiter"
+              title="Call Waiter"
+              className="relative inline-flex items-center gap-1.5 rounded-full border border-[#F7DEC9] bg-[#FFF4EC] hover:bg-[#ffe4da] px-2.5 sm:px-3 h-9 text-xs font-extrabold text-[#E85D04] transition-colors cursor-pointer"
             >
-              <MapPin className="w-3.5 h-3.5 text-[#D33401] shrink-0" />
-              <span className="truncate">
-                Deliver to: {customerLocation?.label || 'Tap to set your area'}
-              </span>
-              <ChevronDown className="w-3 h-3 text-[#747878] shrink-0" />
+              <Bell className="w-4 h-4" />
+              <span className="hidden lg:inline">Call Waiter</span>
             </button>
+          ) : (
+            <Link
+              to="/orders"
+              aria-label="Order updates"
+              className="md:hidden relative w-9 h-9 rounded-full border border-[#EAE4DC] bg-white text-[#18181B] flex items-center justify-center no-underline"
+            >
+              <Bell className="w-4 h-4" />
+              {activeOrdersCount > 0 && (
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#E85D04]" />
+              )}
+            </Link>
           )}
 
-          {isStoreContext && tableDisplay && (
-            <div className="flex items-center gap-2 shrink-0 ml-auto">
-              <button
-                type="button"
-                onClick={() => setWaiterOpen(true)}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#FFDCD0] bg-[#FFF1EC] hover:bg-[#ffe4da] px-2.5 py-1 text-[11px] font-extrabold text-[#D33401] cursor-pointer"
-              >
-                <Bell className="w-3 h-3" />
-                <span>Call Waiter / Bill</span>
-              </button>
-            </div>
-          )}
+          <button
+            type="button"
+            onClick={() => setScannerOpen(true)}
+            aria-label="Scan restaurant QR code"
+            className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-[#EAE4DC] bg-white hover:border-[#E85D04]/50 px-2.5 sm:px-3 h-9 text-xs font-extrabold text-[#18181B] transition-colors cursor-pointer shadow-2xs"
+          >
+            <QrCode className="w-4 h-4 text-[#E85D04]" />
+            <span className="hidden lg:inline">Scan QR</span>
+          </button>
         </div>
       </div>
+
+      {/* Expandable Search Tray (Desktop & Mobile) */}
+      {(searchBarOpen || Boolean(menuSearchQuery)) && (
+        <div className="border-t border-[#F0EAE1] bg-white px-3 sm:px-6 lg:px-8 py-2.5">
+          <form
+            onSubmit={handleSearchSubmit}
+            className="max-w-3xl mx-auto relative flex items-center rounded-full bg-[#FAF7F2] border border-[#E85D04]/40 focus-within:border-[#E85D04] focus-within:bg-white transition-all"
+          >
+            <Search className="w-4 h-4 text-[#E85D04] ml-3.5 shrink-0 pointer-events-none" />
+            {ENV.ENABLE_MARKETPLACE_LANDING && !isStoreContext ? (
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search restaurants, biryani, pizza, cafes..."
+                aria-label="Search restaurants and dishes"
+                className="w-full bg-transparent px-3 py-2 text-sm font-medium text-[#18181B] placeholder:text-[#8C857B] focus:outline-none"
+              />
+            ) : (
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={menuSearchQuery}
+                onChange={(e) => {
+                  setMenuSearchQuery(e.target.value);
+                  if (!isOnMenuView && e.target.value.trim()) {
+                    navigate(storeHomePath);
+                  }
+                }}
+                placeholder={`Search dishes at ${activeRestaurantName || 'this menu'}...`}
+                aria-label="Search dishes in this restaurant menu"
+                className="w-full bg-transparent px-3 py-2 text-sm font-medium text-[#18181B] placeholder:text-[#8C857B] focus:outline-none"
+              />
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setMenuSearchQuery('');
+                setSearchInput('');
+                setSearchBarOpen(false);
+              }}
+              aria-label="Close search"
+              className="mr-2 w-7 h-7 rounded-full bg-[#EFECE5] hover:bg-[#E5DFD5] text-[#52525B] flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Sleek Deliver-To Location Strip (Matches Desktop & Mobile Mockup) */}
+      {(showDeliverToStrip || (isStoreContext && tableDisplay)) && (
+        <div className="border-t border-[#F2ECE3] bg-[#FFFDF9]">
+          <div className="max-w-7xl min-[1600px]:max-w-[1680px] mx-auto px-3 sm:px-6 lg:px-8 py-2 flex items-center justify-between gap-2 text-xs">
+            {showDeliverToStrip ? (
+              <button
+                type="button"
+                onClick={() => setLocationModalOpen(true)}
+                className="w-full flex items-center justify-between gap-2 text-left cursor-pointer group"
+              >
+                <span className="flex items-center gap-1.5 min-w-0 truncate">
+                  <MapPin className="w-3.5 h-3.5 text-[#E85D04] shrink-0" />
+                  <span className="font-extrabold text-[#18181B] shrink-0">Deliver to:</span>
+                  <span className="text-[#52525B] font-medium truncate">
+                    {customerLocation?.label || 'Tap to set your delivery area'}
+                  </span>
+                </span>
+                <ChevronDown className="w-4 h-4 text-[#71717A] group-hover:text-[#E85D04] shrink-0 transition-colors" />
+              </button>
+            ) : (
+              <div className="w-full flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  {ENV.ENABLE_MARKETPLACE_LANDING && (
+                    <button
+                      type="button"
+                      onClick={() => navigate('/')}
+                      className="inline-flex items-center gap-1 font-bold text-[#71717A] hover:text-[#E85D04] shrink-0 cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>All Stores</span>
+                    </button>
+                  )}
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#FFF4EC] border border-[#F7DEC9] text-[10.5px] font-extrabold text-[#E85D04]">
+                    Table {tableDisplay}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWaiterOpen(true)}
+                  className="md:hidden inline-flex items-center gap-1 rounded-full border border-[#F7DEC9] bg-[#FFF4EC] px-2.5 py-1 text-[11px] font-extrabold text-[#E85D04] shrink-0 cursor-pointer"
+                >
+                  <Bell className="w-3 h-3" />
+                  <span>Call Waiter</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </header>
   );
 }

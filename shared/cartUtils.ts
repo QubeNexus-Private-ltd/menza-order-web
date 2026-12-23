@@ -180,6 +180,7 @@ export interface CartPricingOptions {
   customerState?: string | null;
   customerStateCode?: string | null;
   envConfig?: {
+    DIRECT_SAAS_MODE?: boolean;
     CHARGE_ECO_FOOD_GST_UNREGISTERED?: boolean;
     ECO_FOOD_CGST_PCT?: number;
     ECO_FOOD_SGST_PCT?: number;
@@ -222,11 +223,23 @@ export interface CartPricingSummary {
   collectorType: 'PLATFORM_ECO' | 'RESTAURANT_DIRECT';
   totalTaxAmount: number;
   discountAmount: number;
+  rawTotal: number;
+  roundOff: number;
   grandTotal: number;
   freeDeliveryAbove: number;
   amountToFreeDelivery: number;
   minDeliveryOrderAmount: number;
   shortfallForMinOrder: number;
+}
+
+/**
+ * Formats a signed round-off amount consistently (e.g. "+₹0.40", "-₹0.25", "₹0.00").
+ */
+export function formatRoundOff(roundOff: number): string {
+  const val = Number((Number(roundOff) || 0).toFixed(2));
+  if (val > 0) return `+₹${val.toFixed(2)}`;
+  if (val < 0) return `-₹${Math.abs(val).toFixed(2)}`;
+  return '₹0.00';
 }
 
 export function calculateCartPricingSummary(
@@ -287,39 +300,32 @@ export function calculateCartPricingSummary(
   const cleanRestaurantGst = typeof catalog?.gstNumber === 'string' ? catalog.gstNumber.trim() : '';
   const hasRegisteredRestaurantGst = Boolean(cleanRestaurantGst);
 
-  const chargeEcoFoodGstOnUnregisteredDelivery = Boolean(
-    svc?.chargeEcoFoodGstOnUnregisteredDelivery ??
-      catalog?.chargeEcoFoodGstOnUnregisteredDelivery ??
-      envCfg?.CHARGE_ECO_FOOD_GST_UNREGISTERED ??
-      true
-  );
+  const isDirectSaasMode = envCfg?.DIRECT_SAAS_MODE !== false;
 
-  const ecoFoodCgstPct = Number(
-    svc?.ecoFoodCgstPercentage ?? catalog?.ecoFoodCgstPercentage ?? envCfg?.ECO_FOOD_CGST_PCT ?? 2.5
-  );
-  const ecoFoodSgstPct = Number(
-    svc?.ecoFoodSgstPercentage ?? catalog?.ecoFoodSgstPercentage ?? envCfg?.ECO_FOOD_SGST_PCT ?? 2.5
-  );
+  // Food GST is strictly applied only if the restaurant has a GSTNumber.
+  const chargeEcoFoodGstOnUnregisteredDelivery = false;
 
-  const isEcoSection95 = isPlatformBilledOrder;
+  // Every invoice/bill is issued directly by the respective restaurant.
+  const isEcoSection95 = false;
   let cgstPercentage = 0;
   let sgstPercentage = 0;
 
   if (hasRegisteredRestaurantGst) {
     cgstPercentage = Number(catalog?.cgstPercentage ?? 2.5);
     sgstPercentage = Number(catalog?.sgstPercentage ?? 2.5);
-  } else if (isPlatformBilledOrder && chargeEcoFoodGstOnUnregisteredDelivery) {
-    cgstPercentage = ecoFoodCgstPct;
-    sgstPercentage = ecoFoodSgstPct;
   }
 
   const cgstAmount = Number(((taxableBase * cgstPercentage) / 100).toFixed(2));
   const sgstAmount = Number(((taxableBase * sgstPercentage) / 100).toFixed(2));
   const taxAmount = Number((cgstAmount + sgstAmount).toFixed(2));
 
-  const platformStateCode = String(
-    svc?.platformStateCode ?? catalog?.platformStateCode ?? envCfg?.PLATFORM_STATE_CODE ?? '23'
-  ).trim();
+  const restaurantStateCode = resolveIndianStateCode(
+    catalog?.state || catalog?.stateName,
+    cleanRestaurantGst || null
+  );
+  const supplierStateCode =
+    restaurantStateCode ||
+    String(svc?.platformStateCode ?? catalog?.platformStateCode ?? envCfg?.PLATFORM_STATE_CODE ?? '23').trim();
 
   const placeOfSupplyStateCode = isDelivery
     ? svc?.placeOfSupplyStateCode ||
@@ -327,8 +333,9 @@ export function calculateCartPricingSummary(
         options?.customerStateCode || options?.customerState || catalog?.state || catalog?.stateName,
         cleanRestaurantGst || null
       )
-    : resolveIndianStateCode(
-        catalog?.state || catalog?.stateName || options?.customerStateCode || options?.customerState,
+    : restaurantStateCode ||
+      resolveIndianStateCode(
+        options?.customerStateCode || options?.customerState,
         cleanRestaurantGst || null
       );
 
@@ -337,21 +344,22 @@ export function calculateCartPricingSummary(
       ? svc.isInterState
       : Boolean(
           placeOfSupplyStateCode &&
-            platformStateCode &&
-            placeOfSupplyStateCode !== platformStateCode
+            supplierStateCode &&
+            placeOfSupplyStateCode !== supplierStateCode
         );
 
-  const deliveryGstPercentage = isDelivery
-    ? Number(
-        svc?.deliveryGstPercentage ??
-          catalog?.deliveryFeeGstPercentage ??
-          envCfg?.DELIVERY_FEE_GST_PCT ??
-          18
-      )
-    : 0;
+  const deliveryGstPercentage =
+    isDelivery && hasRegisteredRestaurantGst
+      ? Number(
+          svc?.deliveryGstPercentage ??
+            catalog?.deliveryFeeGstPercentage ??
+            envCfg?.DELIVERY_FEE_GST_PCT ??
+            18
+        )
+      : 0;
 
   const deliverySplit =
-    isDelivery && deliveryFee > 0
+    isDelivery && deliveryFee > 0 && deliveryGstPercentage > 0
       ? svc?.deliveryGstAmount !== undefined &&
         svc?.deliveryGstAmount !== null &&
         Number(svc?.deliveryFee ?? 0) === deliveryFee &&
@@ -367,48 +375,22 @@ export function calculateCartPricingSummary(
         : calculateExclusiveGstSplit(deliveryFee, deliveryGstPercentage, isInterState)
       : { baseAmount: 0, taxAmount: 0, cgstAmount: 0, sgstAmount: 0, igstAmount: 0, gstPercentage: 0 };
 
-  const platformFee =
-    isPlatformBilledOrder && items.length > 0
-      ? Number(
-          (isDelivery ? svc?.platformFee : undefined) ??
-            catalog?.deliveryPlatformFeeAmount ??
-            catalog?.platformFee ??
-            envCfg?.PLATFORM_FEE_AMOUNT ??
-            10
-        )
-      : 0;
-
-  const platformFeeGstPercentage = isPlatformBilledOrder
-    ? Number(
-        (isDelivery ? svc?.platformFeeGstPercentage : undefined) ??
-          catalog?.platformFeeGstPercentage ??
-          envCfg?.PLATFORM_FEE_GST_PCT ??
-          18
-      )
-    : 0;
-
-  const platformSplit =
-    isPlatformBilledOrder && platformFee > 0
-      ? isDelivery &&
-        svc?.platformFeeGstAmount !== undefined &&
-        svc?.platformFeeGstAmount !== null &&
-        Number(svc?.platformFee ?? 0) === platformFee
-        ? {
-            baseAmount: platformFee,
-            taxAmount: Number(svc.platformFeeGstAmount),
-            cgstAmount: Number(svc.platformFeeCgstAmount ?? 0),
-            sgstAmount: Number(svc.platformFeeSgstAmount ?? 0),
-            igstAmount: Number(svc.platformFeeIgstAmount ?? 0),
-            gstPercentage: platformFeeGstPercentage,
-          }
-        : calculateExclusiveGstSplit(platformFee, platformFeeGstPercentage, isInterState)
-      : { baseAmount: 0, taxAmount: 0, cgstAmount: 0, sgstAmount: 0, igstAmount: 0, gstPercentage: 0 };
+  // Platform convenience fee removed.
+  const platformFee = 0;
+  const platformSplit = {
+    baseAmount: 0,
+    taxAmount: 0,
+    cgstAmount: 0,
+    sgstAmount: 0,
+    igstAmount: 0,
+    gstPercentage: 0,
+  };
 
   const totalTaxAmount = Number(
     (taxAmount + deliverySplit.taxAmount + platformSplit.taxAmount).toFixed(2)
   );
 
-  const grandTotal = Number(
+  const rawTotal = Number(
     Math.max(
       0,
       taxableBase +
@@ -419,6 +401,9 @@ export function calculateCartPricingSummary(
         platformSplit.taxAmount
     ).toFixed(2)
   );
+  // Nearest ₹1 half-up rounding matching C# MidpointRounding.AwayFromZero
+  const grandTotal = Math.floor(rawTotal + 0.5 + 1e-9);
+  const roundOff = Number((grandTotal - rawTotal).toFixed(2));
 
   return {
     itemCount,
@@ -445,9 +430,11 @@ export function calculateCartPricingSummary(
     chargeEcoFoodGstOnUnregisteredDelivery,
     isInterState,
     placeOfSupplyStateCode: placeOfSupplyStateCode || null,
-    collectorType: isPlatformBilledOrder ? 'PLATFORM_ECO' : 'RESTAURANT_DIRECT',
+    collectorType: 'RESTAURANT_DIRECT',
     totalTaxAmount,
     discountAmount: Number(safeDiscount.toFixed(2)),
+    rawTotal,
+    roundOff,
     grandTotal,
     freeDeliveryAbove,
     amountToFreeDelivery,

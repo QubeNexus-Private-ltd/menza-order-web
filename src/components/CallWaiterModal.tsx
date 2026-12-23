@@ -324,7 +324,7 @@ export default function CallWaiterModal({
               <View style={styles.formContainer}>
                 <View style={styles.tableBadgeRow}>
                   <View style={styles.tableBadge}>
-                    <Utensils size={13} color="#D33401" />
+                    <Utensils size={13} color="#E85D04" />
                     <Text style={styles.tableBadgeText}>{tableName}</Text>
                   </View>
                   <Text style={styles.tableBadgeHint}>Select service needed</Text>
@@ -550,7 +550,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#FFF1EC',
+    backgroundColor: '#FFF4EC',
     paddingHorizontal: 10,
     paddingVertical: 4.5,
     borderRadius: 8,
@@ -560,7 +560,7 @@ const styles = StyleSheet.create({
   tableBadgeText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#D33401',
+    color: '#E85D04',
   },
   tableBadgeHint: {
     fontSize: 12,

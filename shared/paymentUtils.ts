@@ -58,13 +58,14 @@ export interface StorePaymentCapabilities {
   requireOnlinePayment: boolean;
   hasDirectUpi: boolean;
   hasRazorpay: boolean;
+  isRazorpayOAuthConnected: boolean;
+  razorpayAccountId: string | null;
   hasGateway: boolean;
 }
 
 /**
  * Resolves allowed payment options dynamically from store config & order mode.
- * Replaces the old delivery-only hardcode so Dine-In ("pay from your seat") and Takeaway
- * can also pay online via UPI/Razorpay/Cashfree when configured.
+ * Prioritizes direct-to-restaurant Razorpay OAuth checkout when connected.
  */
 export function resolveStorePaymentCapabilities(
   catalog: any,
@@ -77,8 +78,13 @@ export function resolveStorePaymentCapabilities(
   const isSelfPickup = !isTableOrder && orderTypeId === 2;
   const isOnlinePrepaidMode = isDelivery || isSelfPickup;
   const hasUpi = Boolean((catalog?.bankerUpiId || catalog?.upiId || '').trim());
+  const isRazorpayOAuthConnected = Boolean(
+    catalog?.isRazorpayOAuthConnected ||
+      (catalog?.razorpayAccountId && catalog?.razorpayKeyId)
+  );
   const hasRazorpay = Boolean(
-    catalog?.isRazorpayEnabled ||
+    isRazorpayOAuthConnected ||
+      catalog?.isRazorpayEnabled ||
       catalog?.razorpay ||
       catalog?.razorpayKeyId ||
       gatewayConfig?.isRazorpay
@@ -98,6 +104,8 @@ export function resolveStorePaymentCapabilities(
     requireOnlinePayment: isOnlinePrepaidMode,
     hasDirectUpi: hasUpi,
     hasRazorpay,
+    isRazorpayOAuthConnected,
+    razorpayAccountId: catalog?.razorpayAccountId || null,
     hasGateway,
   };
 }

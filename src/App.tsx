@@ -1,31 +1,89 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { MarketplaceProvider, useMarketplace } from './context/MarketplaceContext';
 import MarketplaceNavbar from './components/MarketplaceNavbar';
 import LandingPage from './components/LandingPage';
-import SearchResultsPage from './pages/SearchResultsPage';
-import StorefrontPage from './pages/StorefrontPage';
-import CartPage from './pages/CartPage';
-import CheckoutPage from './pages/CheckoutPage';
-import DeliveryPage from './pages/DeliveryPage';
-import AddressesPage from './pages/AddressesPage';
-import NewAddressPage from './pages/NewAddressPage';
-import OrdersPage from './pages/OrdersPage';
-import ProfilePage from './pages/ProfilePage';
-import SignInPage from './pages/SignInPage';
-import VerifyOtpPage from './pages/VerifyOtpPage';
-import StaffRoutePage from './pages/StaffRoutePage';
-import OrderTrackingPage from './components/OrderTrackingPage';
-import CartDrawer from './components/CartDrawer';
 import MobileBottomDock from './components/MobileBottomDock';
-import LocationPickerModal from './components/LocationPickerModal';
 import ReplaceCartModal from './components/ReplaceCartModal';
-import QrScannerModal from './components/QrScannerModal';
-import CallWaiterModal from './components/CallWaiterModal';
 import { parseMenzaQrText } from '@shared/qrUtils';
 import { isValidPaymentCallbackParams } from './utils/platformBridge';
 import * as api from './services/api';
+import { ENV } from './config/env';
+
+const DirectQrEntryScreen = lazy(() => import('./components/DirectQrEntryScreen'));
+const LegalPolicyPage = lazy(() => import('./pages/LegalPolicyPage'));
+
+class RouteErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: any) {
+    return {
+      hasError: true,
+      message: error?.message || 'Unexpected rendering error.',
+    };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
+          <div className="w-14 h-14 rounded-2xl bg-red-50 border border-red-200 mx-auto flex items-center justify-center text-red-600">
+            <AlertCircle className="w-7 h-7" />
+          </div>
+          <h1 className="text-lg font-black text-[#18181B]">Unable to display this page</h1>
+          <p className="text-xs text-[#747878]">{this.state.message}</p>
+          <button
+            type="button"
+            onClick={() => window.location.assign('/')}
+            className="px-5 py-2.5 rounded-xl bg-[#E85D04] text-white text-xs font-extrabold cursor-pointer"
+          >
+            Back to Store QR Entry
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const SearchResultsPage = lazy(() => import('./pages/SearchResultsPage'));
+const StorefrontPage = lazy(() => import('./pages/StorefrontPage'));
+const CartPage = lazy(() => import('./pages/CartPage'));
+const CheckoutPage = lazy(() => import('./pages/CheckoutPage'));
+const DeliveryPage = lazy(() => import('./pages/DeliveryPage'));
+const AddressesPage = lazy(() => import('./pages/AddressesPage'));
+const NewAddressPage = lazy(() => import('./pages/NewAddressPage'));
+const OrdersPage = lazy(() => import('./pages/OrdersPage'));
+const ProfilePage = lazy(() => import('./pages/ProfilePage'));
+const SignInPage = lazy(() => import('./pages/SignInPage'));
+const VerifyOtpPage = lazy(() => import('./pages/VerifyOtpPage'));
+const StaffRoutePage = lazy(() => import('./pages/StaffRoutePage'));
+const OrderTrackingPage = lazy(() => import('./components/OrderTrackingPage'));
+const CartDrawer = lazy(() => import('./components/CartDrawer'));
+const LocationPickerModal = lazy(() => import('./components/LocationPickerModal'));
+const QrScannerModal = lazy(() => import('./components/QrScannerModal'));
+const CallWaiterModal = lazy(() => import('./components/CallWaiterModal'));
+
+function RouteLoadingFallback() {
+  return (
+    <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-8 space-y-4">
+      <div className="h-8 w-48 rounded-xl menza-shimmer" />
+      <div className="h-44 w-full rounded-3xl menza-shimmer" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {[1, 2, 3].map((idx) => (
+          <div key={idx} className="h-40 rounded-2xl menza-shimmer" />
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function HomeOrLegacyRoute() {
   const navigate = useNavigate();
@@ -50,6 +108,15 @@ function HomeOrLegacyRoute() {
 
   if (legacyR) {
     return <StorefrontPage />;
+  }
+
+  if (!ENV.ENABLE_MARKETPLACE_LANDING) {
+    return (
+      <DirectQrEntryScreen
+        onOpenScanner={() => setScannerOpen(true)}
+        isInvalidRestaurant={catalogError === 'invalid'}
+      />
+    );
   }
 
   return (
@@ -227,69 +294,99 @@ function MarketplaceShell() {
   const isStaffRoute = location.pathname.toLowerCase().startsWith('/staff');
 
   return (
-    <div className="min-h-[100dvh] bg-[#FAF7F2] text-[#191715] flex flex-col">
+    <div className="min-h-[100dvh] bg-[#FAF7F2] text-[#191715] flex flex-col overflow-x-clip">
       {!isStaffRoute && <MarketplaceNavbar />}
 
       <GlobalToast />
 
       <div className="flex-1">
-        <Routes>
-          <Route path="/" element={<HomeOrLegacyRoute />} />
-          <Route path="/search" element={<SearchResultsPage />} />
-          <Route path="/store/:encRestId" element={<StorefrontPage />} />
-          <Route path="/store/:encRestId/table/:encTableId" element={<StorefrontPage />} />
-          <Route path="/dinein/:encRestId/:encTableId" element={<StorefrontPage />} />
-          <Route path="/dinein/:encRestId" element={<StorefrontPage />} />
-          <Route path="/cart" element={<CartPage />} />
-          <Route path="/delivery" element={<DeliveryPage />} />
-          <Route path="/checkout" element={<CheckoutPage />} />
-          <Route path="/addresses" element={<AddressesPage />} />
-          <Route path="/addresses/new" element={<NewAddressPage />} />
-          <Route path="/addresses/edit/:addressId" element={<NewAddressPage />} />
-          <Route path="/signin" element={<SignInPage />} />
-          <Route path="/signin/verify" element={<VerifyOtpPage />} />
-          <Route path="/orders" element={<OrdersPage />} />
-          <Route path="/profile" element={<ProfilePage />} />
-          <Route path="/track/:orderId" element={<TrackRoutePage initialTab="tracker" />} />
-          <Route path="/bill/:orderId" element={<TrackRoutePage initialTab="receipt" />} />
-          <Route path="/invoice/:orderId" element={<TrackRoutePage initialTab="receipt" />} />
-          <Route path="/staff" element={<StaffRoutePage />} />
-          <Route path="/upi-callback" element={<UpiCallbackRoutePage />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+        <RouteErrorBoundary>
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <Routes>
+            <Route path="/" element={<HomeOrLegacyRoute />} />
+            <Route
+              path="/search"
+              element={ENV.ENABLE_MARKETPLACE_LANDING ? <SearchResultsPage /> : <Navigate to="/" replace />}
+            />
+            <Route path="/privacy" element={<LegalPolicyPage mode="privacy" />} />
+            <Route path="/terms" element={<LegalPolicyPage mode="terms" />} />
+            <Route path="/refund-policy" element={<LegalPolicyPage mode="refund" />} />
+            <Route path="/delete-account" element={<LegalPolicyPage mode="delete-account" />} />
+            <Route path="/store/:encRestId" element={<StorefrontPage />} />
+            <Route path="/store/:encRestId/table/:encTableId" element={<StorefrontPage />} />
+            <Route path="/dinein/:encRestId/:encTableId" element={<StorefrontPage />} />
+            <Route path="/dinein/:encRestId" element={<StorefrontPage />} />
+            <Route path="/cart" element={<CartPage />} />
+            <Route path="/delivery" element={<DeliveryPage />} />
+            <Route path="/delivery/addresses" element={<AddressesPage />} />
+            <Route path="/checkout" element={<CheckoutPage />} />
+            <Route path="/addresses" element={<AddressesPage />} />
+            <Route path="/addresses/new" element={<NewAddressPage />} />
+            <Route path="/addresses/edit/:addressId" element={<NewAddressPage />} />
+            <Route path="/signin" element={<SignInPage />} />
+            <Route path="/signin/verify" element={<VerifyOtpPage />} />
+            <Route path="/orders" element={<OrdersPage />} />
+            <Route path="/profile" element={<ProfilePage />} />
+            <Route path="/track/:orderId" element={<TrackRoutePage initialTab="tracker" />} />
+            <Route path="/bill/:orderId" element={<TrackRoutePage initialTab="receipt" />} />
+            <Route path="/invoice/:orderId" element={<TrackRoutePage initialTab="receipt" />} />
+            <Route path="/staff" element={<StaffRoutePage />} />
+            <Route path="/upi-callback" element={<UpiCallbackRoutePage />} />
+            <Route path="/:restaurantSlug/table/:encTableId" element={<StorefrontPage />} />
+            <Route path="/:restaurantSlug" element={<StorefrontPage />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Suspense>
+        </RouteErrorBoundary>
       </div>
 
-      {/* Global Marketplace Drawers & Modals */}
+      {/* Global Marketplace Drawers & Modals (heavy modals lazy-mounted when opened) */}
       <MobileBottomDock />
-      <CartDrawer />
       <ReplaceCartModal />
-      <LocationPickerModal
-        isOpen={locationModalOpen}
-        onClose={() => setLocationModalOpen(false)}
-      />
-      <QrScannerModal
-        visible={scannerOpen}
-        onClose={() => setScannerOpen(false)}
-        onSelectScanResult={(encId, tableId) => {
-          void loadRestaurantCatalog(encId, tableId, { navigateToStore: true });
-        }}
-      />
-      <CallWaiterModal
-        visible={waiterOpen}
-        onClose={() => setWaiterOpen(false)}
-        activeTable={activeTable}
-        catalog={catalog}
-        onCallWaiter={async (type, note) => {
-          await handleCallWaiter(note, type);
-        }}
-        onRequestBill={async (note) => {
-          await handleRequestBill(note || '');
-        }}
-        openScanner={() => {
-          setWaiterOpen(false);
-          setScannerOpen(true);
-        }}
-      />
+      {cartDrawerOpen && (
+        <Suspense fallback={null}>
+          <CartDrawer />
+        </Suspense>
+      )}
+      {locationModalOpen && (
+        <Suspense fallback={null}>
+          <LocationPickerModal
+            isOpen={locationModalOpen}
+            onClose={() => setLocationModalOpen(false)}
+          />
+        </Suspense>
+      )}
+      {scannerOpen && (
+        <Suspense fallback={null}>
+          <QrScannerModal
+            visible={scannerOpen}
+            onClose={() => setScannerOpen(false)}
+            onSelectScanResult={(encId, tableId) => {
+              void loadRestaurantCatalog(encId, tableId, { navigateToStore: true });
+            }}
+          />
+        </Suspense>
+      )}
+      {waiterOpen && (
+        <Suspense fallback={null}>
+          <CallWaiterModal
+            visible={waiterOpen}
+            onClose={() => setWaiterOpen(false)}
+            activeTable={activeTable}
+            catalog={catalog}
+            onCallWaiter={async (type, note) => {
+              await handleCallWaiter(note, type);
+            }}
+            onRequestBill={async (note) => {
+              await handleRequestBill(note || '');
+            }}
+            openScanner={() => {
+              setWaiterOpen(false);
+              setScannerOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

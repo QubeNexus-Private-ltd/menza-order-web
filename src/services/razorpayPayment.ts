@@ -83,7 +83,7 @@ export async function openRazorpayCheckout(
       },
       notes: options.notes || {},
       theme: {
-        color: options.themeColor || '#D33401',
+        color: options.themeColor || '#E85D04',
       },
       handler: (response: RazorpayPaymentSuccessResponse) => {
         if (settled) return;

@@ -1,22 +1,26 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import {
+  ArrowLeft,
   ArrowRight,
-  MessageSquareText,
-  Minus,
-  Plus,
+  CheckCircle2,
+  Info,
+  Pencil,
   ShoppingBag,
+  ShoppingCart,
   Trash2,
+  Truck,
   X,
 } from 'lucide-react';
 import { useMarketplace } from '../context/MarketplaceContext';
-import {
-  calculateCartPricingSummary,
-  getCartLineKey,
-  getItemEffectiveUnitPrice,
-} from '@shared/cartUtils';
+import { BagHeaderWatermark, CartBagItemCard, CartStorePill } from './CartBagCards';
+import CartSuggestionsRail from './CartSuggestionsRail';
+import { ENV } from '../config/env';
+import { calculateCartPricingSummary } from '@shared/cartUtils';
 
 const ORDER_REMARKS_KEY = 'menza_order_remarks';
+const EASE = [0.22, 1, 0.36, 1] as const;
 
 export default function CartDrawer() {
   const navigate = useNavigate();
@@ -38,14 +42,13 @@ export default function CartDrawer() {
       return '';
     }
   });
-  const [showNoteInput, setShowNoteInput] = useState(false);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!cartDrawerOpen) return;
     try {
       const saved = sessionStorage.getItem(ORDER_REMARKS_KEY) || '';
       setOrderNotes(saved);
-      if (saved.trim()) setShowNoteInput(true);
     } catch {}
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setCartDrawerOpen(false);
@@ -62,225 +65,274 @@ export default function CartDrawer() {
     } catch {}
   };
 
-  if (!cartDrawerOpen) return null;
-
   const isTableOrder = Boolean(activeTableId);
   const orderTypeId = isTableOrder
     ? 1
     : preferredOrderMode === 'delivery' && catalog?.isDeliveryEnabled !== false
     ? 3
+    : preferredOrderMode === 'dinein' && catalog?.isDineInEnabled !== false
+    ? 1
     : 2;
 
   const summary = calculateCartPricingSummary(cartItems, catalog, orderTypeId, isTableOrder);
   const storeName =
-    catalog?.restaurantName || cartItems[0]?.restaurantName || 'Your Selected Restaurant';
+    catalog?.restaurantName || cartItems[0]?.restaurantName || '';
+  const storeEncId =
+    catalog?.encryptedRestaurantId || cartItems[0]?.encryptedRestaurantId || '';
+  const storeHomePath =
+    !ENV.ENABLE_MARKETPLACE_LANDING && catalog?.storeSlug
+      ? `/${encodeURIComponent(catalog.storeSlug)}`
+      : storeEncId
+      ? `/store/${encodeURIComponent(storeEncId)}`
+      : '/';
+
+  const minDeliveryAmount = Number(catalog?.minDeliveryOrderAmount || 0);
+  const showMinOrderBar = !isTableOrder && orderTypeId === 3 && minDeliveryAmount > 0 && cartItems.length > 0;
+  const minProgressPct = showMinOrderBar
+    ? Math.min(100, Math.round((summary.subTotal / minDeliveryAmount) * 100))
+    : 0;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-xs"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) setCartDrawerOpen(false);
-      }}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Shopping cart drawer"
-    >
-      <div className="w-full max-w-md bg-white h-full flex flex-col shadow-2xl border-l border-[#EAE5DC]">
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#F2EEE8]">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#FFF1EC] flex items-center justify-center text-[#D33401] shrink-0">
-              <ShoppingBag className="w-4.5 h-4.5" />
-            </div>
-            <div className="min-w-0">
-              <h2 className="text-sm font-extrabold text-[#18181B] truncate">
-                Your Cart ({summary.itemCount})
-              </h2>
-              <p className="text-[11px] font-semibold text-[#747878] truncate">{storeName}</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-1">
-            {cartItems.length > 0 && (
-              <button
-                type="button"
-                onClick={() => void clearCart()}
-                aria-label="Clear cart"
-                className="p-2 rounded-lg text-xs font-bold text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                title="Clear Cart"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setCartDrawerOpen(false)}
-              aria-label="Close cart drawer"
-              className="p-2 rounded-full text-[#747878] hover:bg-zinc-100 cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Line items */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
-          {cartItems.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-center py-12 px-4">
-              <div className="w-16 h-16 rounded-2xl bg-[#FAF7F2] border border-[#EAE5DC] flex items-center justify-center text-[#747878] mb-3">
-                <ShoppingBag className="w-7 h-7" />
-              </div>
-              <h3 className="text-base font-extrabold text-[#18181B]">Your cart is empty</h3>
-              <p className="text-xs text-[#747878] mt-1 max-w-xs">
-                Browse nearby restaurants or scan a table QR to add delicious dishes.
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setCartDrawerOpen(false);
-                  navigate('/');
-                }}
-                className="mt-4 px-5 py-2.5 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-xs font-extrabold cursor-pointer"
-              >
-                Explore Restaurants
-              </button>
-            </div>
-          ) : (
-            cartItems.map((item, idx) => {
-              const id = Number(item.itemId || item.id || 0);
-              const qty = Number(item.quantity || 1);
-              const unitPrice = getItemEffectiveUnitPrice(item);
-              const lineTotal = unitPrice * qty;
-              const lineKey = getCartLineKey(item);
-              return (
-                <div
-                  key={`${lineKey}_${idx}`}
-                  className="rounded-2xl border border-[#EAE5DC] bg-[#FAF7F2]/60 p-3 flex items-start justify-between gap-3"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={`w-3 h-3 rounded-[3px] border flex items-center justify-center shrink-0 ${
-                          item.isVeg === false ? 'border-red-600' : 'border-emerald-600'
-                        }`}
-                      >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            item.isVeg === false ? 'bg-red-600' : 'bg-emerald-600'
-                          }`}
-                        />
-                      </span>
-                      <span className="text-xs font-extrabold text-[#18181B] truncate">
-                        {item.itemName || item.name}
-                      </span>
-                    </div>
-                    {item.variantName && (
-                      <div className="text-[11px] font-semibold text-[#52525B] mt-0.5">
-                        Size: {item.variantName}
-                      </div>
-                    )}
-                    {Array.isArray(item.modifiers) && item.modifiers.length > 0 && (
-                      <div className="text-[11px] text-[#747878] mt-0.5 truncate">
-                        + {item.modifiers.map((m: any) => m.modifierName || m.name).join(', ')}
-                      </div>
-                    )}
-                    {item.cookingInstruction && (
-                      <div className="text-[11px] italic text-[#D33401] mt-0.5 truncate">
-                        Note: “{item.cookingInstruction}”
-                      </div>
-                    )}
-                    <div className="text-xs font-extrabold text-[#18181B] mt-1">
-                      ₹{lineTotal.toFixed(0)}{' '}
-                      <span className="text-[10.5px] font-medium text-[#747878]">
-                        (₹{unitPrice.toFixed(0)} × {qty})
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* >=36px accessible stepper */}
-                  <div className="inline-flex items-center rounded-xl border border-[#D33401]/30 bg-white overflow-hidden shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => void updateCartItemQuantity(id, qty - 1, lineKey)}
-                      aria-label={`Decrease quantity of ${item.itemName || item.name}`}
-                      className="w-9 h-9 flex items-center justify-center text-[#D33401] hover:bg-[#FFF1EC] cursor-pointer"
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="w-7 text-center text-xs font-black text-[#18181B]">{qty}</span>
-                    <button
-                      type="button"
-                      onClick={() => void updateCartItemQuantity(id, qty + 1, lineKey)}
-                      aria-label={`Increase quantity of ${item.itemName || item.name}`}
-                      className="w-9 h-9 flex items-center justify-center text-[#D33401] hover:bg-[#FFF1EC] cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        {/* Sticky Footer */}
-        {cartItems.length > 0 && (
-          <div
-            className="border-t border-[#EAE5DC] bg-white px-5 py-4 space-y-3"
-            style={{ paddingBottom: 'max(16px, var(--safe-bottom, 16px))' }}
+    <MotionConfig reducedMotion="user">
+      <AnimatePresence>
+        {cartDrawerOpen && (
+          <motion.div
+            key="cart-drawer-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            className="fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-xs"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setCartDrawerOpen(false);
+            }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Shopping cart drawer"
           >
-            {!showNoteInput ? (
-              <button
-                type="button"
-                onClick={() => setShowNoteInput(true)}
-                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#52525B] hover:text-[#D33401] cursor-pointer"
-              >
-                <MessageSquareText className="w-3.5 h-3.5 text-[#D33401]" />
-                <span>Add kitchen / cooking note (optional)</span>
-              </button>
-            ) : (
-              <input
-                type="text"
-                maxLength={150}
-                value={orderNotes}
-                onChange={(e) => handleNotesChange(e.target.value)}
-                placeholder="Kitchen note (e.g. less spicy, extra chutney)..."
-                className="w-full h-9 rounded-xl border border-[#E0DDD8] bg-[#FAF7F2] px-3 text-base sm:text-xs text-[#18181B] placeholder:text-[#9CA3AF] focus:border-[#D33401] focus:bg-white focus:outline-none"
-              />
-            )}
+            <motion.div
+              key="cart-drawer-panel"
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={{ duration: 0.25, ease: EASE }}
+              className="w-full max-w-md bg-white h-full flex flex-col shadow-2xl border-l border-[#EAE5DC] sm:rounded-l-3xl overflow-hidden"
+            >
+              {/* Modern Warm Orange Gradient Header */}
+              <div className="relative overflow-hidden bg-gradient-to-r from-[#FF7A1A] via-[#F26311] to-[#E24808] px-4 sm:px-5 pt-4 pb-7 text-white shrink-0">
+                <BagHeaderWatermark />
+                <div className="relative z-10 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setCartDrawerOpen(false)}
+                      aria-label="Close bag"
+                      className="w-9 h-9 rounded-full bg-white/18 hover:bg-white/28 flex items-center justify-center text-white transition-colors cursor-pointer shrink-0"
+                    >
+                      <ArrowLeft className="w-4.5 h-4.5" />
+                    </button>
+                    <div className="min-w-0">
+                      <h2 className="text-base sm:text-lg font-black tracking-tight text-white leading-tight truncate">
+                        Your Bag
+                      </h2>
+                      <p className="text-[11px] font-semibold text-white/85 truncate">
+                        {storeName ? `${storeName} • Direct Ordering` : 'Menza Food Ordering'}
+                      </p>
+                    </div>
+                  </div>
 
-            <div className="space-y-1 text-xs">
-              <div className="flex justify-between text-sm font-black text-[#18181B]">
-                <span>Items Total ({summary.itemCount})</span>
-                <span>₹{summary.subTotal.toFixed(2)}</span>
+                  {cartItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void clearCart()}
+                      aria-label="Clear cart"
+                      title="Clear Cart"
+                      className="w-9 h-9 rounded-full bg-white/18 hover:bg-white/28 flex items-center justify-center text-white transition-colors cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
 
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setCartDrawerOpen(false);
-                  navigate('/cart');
-                }}
-                className="px-4 py-3 rounded-xl border border-[#E0DDD8] text-xs font-extrabold text-[#18181B] hover:bg-[#FAF7F2] cursor-pointer"
-              >
-                View Cart
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setCartDrawerOpen(false);
-                  navigate(isTableOrder ? '/checkout' : '/delivery');
-                }}
-                className="flex-1 py-3 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer"
-              >
-                <span>{isTableOrder ? 'Proceed to Checkout' : 'Continue'}</span>
-                <ArrowRight className="w-4 h-4 text-white" />
-              </button>
-            </div>
-          </div>
+              {/* Rounded Sheet Body */}
+              <div className="relative -mt-4 rounded-t-[24px] bg-[#FAFAFA] flex-1 flex flex-col min-h-0 overflow-hidden">
+                {cartItems.length > 0 && (
+                  <div className="px-4 sm:px-5 pt-3.5 pb-1 shrink-0">
+                    <CartStorePill
+                      itemCount={summary.itemCount}
+                      storeName={storeName}
+                      storeHomePath={storeHomePath}
+                      onNavigate={() => setCartDrawerOpen(false)}
+                    />
+                  </div>
+                )}
+
+                {/* Minimum Order Progress Bar */}
+                {showMinOrderBar && (
+                  <div className="px-4 sm:px-5 pt-2 shrink-0">
+                    <div
+                      className={`rounded-2xl px-3.5 py-2.5 border space-y-1.5 ${
+                        summary.shortfallForMinOrder > 0
+                          ? 'bg-amber-50/85 border-amber-200/80'
+                          : 'bg-[#EFF6F1] border-[#D4E6D9]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                        <span
+                          className={`inline-flex items-center gap-1.5 ${
+                            summary.shortfallForMinOrder > 0 ? 'text-amber-900' : 'text-[#2F4B37]'
+                          }`}
+                        >
+                          {summary.shortfallForMinOrder > 0 ? (
+                            <Truck className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                          ) : (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-[#3E5845] shrink-0" />
+                          )}
+                          <span>
+                            {summary.shortfallForMinOrder > 0
+                              ? `Add ₹${summary.shortfallForMinOrder.toFixed(0)} more for Home Delivery`
+                              : 'Eligible for Home Delivery'}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="h-1 w-full rounded-full bg-white/80 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            summary.shortfallForMinOrder > 0 ? 'bg-amber-500' : 'bg-[#3E5845]'
+                          }`}
+                          style={{ width: `${minProgressPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Scrollable Bag Content */}
+                <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-3 space-y-3">
+                  {cartItems.length === 0 ? (
+                    <div className="h-full flex flex-col items-center justify-center text-center py-12 px-4">
+                      <div className="w-16 h-16 rounded-3xl bg-[#FFF5EE] border border-[#F7DEC9] flex items-center justify-center text-[#E85D04] mb-4">
+                        <ShoppingBag className="w-7 h-7" />
+                      </div>
+                      <h3 className="text-base font-black text-[#18181B]">Your bag is empty</h3>
+                      <p className="text-xs text-[#71717A] mt-1.5 max-w-xs leading-relaxed">
+                        {storeName
+                          ? `Browse dishes at ${storeName} and add your favourites directly at outlet prices.`
+                          : 'Browse nearby restaurants or scan a table QR to add delicious dishes.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCartDrawerOpen(false);
+                          navigate(storeHomePath);
+                        }}
+                        className="mt-5 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] text-white text-xs font-extrabold cursor-pointer shadow-2xs transition-all"
+                      >
+                        {storeEncId ? 'Browse Menu' : 'Explore Restaurants'}
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="space-y-2.5">
+                        {cartItems.map((item, idx) => {
+                          const key = String(item.itemId ?? item.id ?? idx);
+                          return (
+                            <CartBagItemCard
+                              key={`${key}_${idx}`}
+                              item={item}
+                              catalogItems={catalog?.items}
+                              variant="drawer"
+                              failedImages={failedImages}
+                              onImageError={(lk) => setFailedImages((p) => ({ ...p, [lk]: true }))}
+                              onUpdateQuantity={(id, nextQty, lk) =>
+                                void updateCartItemQuantity(id, nextQty, lk)
+                              }
+                            />
+                          );
+                        })}
+                      </div>
+
+                      <CartSuggestionsRail
+                        variant="drawer"
+                        shortfallForMinOrder={summary.shortfallForMinOrder}
+                        amountToFreeDelivery={summary.amountToFreeDelivery}
+                      />
+                    </>
+                  )}
+                </div>
+
+                {/* Sticky Footer */}
+                {cartItems.length > 0 && (
+                  <div
+                    className="border-t border-[#EFE7DF] bg-white px-4 sm:px-5 pt-3 pb-4 space-y-3 shadow-[0_-8px_24px_-16px_rgba(24,24,27,0.12)] shrink-0"
+                    style={{ paddingBottom: 'max(16px, var(--safe-bottom, 16px))' }}
+                  >
+                    <div className="flex items-center gap-2 rounded-2xl border border-[#EAE2DA] bg-white px-3.5 h-10.5 focus-within:border-[#E85D04] transition-colors">
+                      <Pencil className="w-3.5 h-3.5 text-[#71717A] shrink-0" />
+                      <input
+                        type="text"
+                        maxLength={150}
+                        value={orderNotes}
+                        onChange={(e) => handleNotesChange(e.target.value)}
+                        placeholder="Kitchen note (e.g. less spicy, extra chutney)"
+                        aria-label="Kitchen note"
+                        className="flex-1 bg-transparent text-base sm:text-xs text-[#18181B] placeholder:text-[#8E8C88] focus:outline-none"
+                      />
+                      {orderNotes && (
+                        <button
+                          type="button"
+                          onClick={() => handleNotesChange('')}
+                          aria-label="Clear note"
+                          className="p-1 rounded-full text-[#71717A] hover:text-[#E85D04] cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex justify-between items-baseline text-sm font-black text-[#18181B]">
+                        <span>Items Subtotal ({summary.itemCount})</span>
+                        <span className="text-lg tabular-nums">₹{summary.subTotal.toFixed(2)}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#71717A]">
+                        <Info className="w-3.5 h-3.5 text-[#71717A] shrink-0" />
+                        <span>Direct outlet menu pricing • ₹0 platform fee</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCartDrawerOpen(false);
+                          navigate('/cart');
+                        }}
+                        className="flex-1 h-12 rounded-2xl border-[1.5px] border-[#EA8A55] bg-white hover:bg-[#FFF8F3] text-xs sm:text-sm font-extrabold text-[#18181B] inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                      >
+                        <ShoppingCart className="w-4 h-4 text-[#E85D04]" />
+                        <span>View Cart</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCartDrawerOpen(false);
+                          navigate(isTableOrder ? '/checkout' : '/delivery');
+                        }}
+                        className="flex-[1.25] h-12 rounded-2xl bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] hover:from-[#F26B0A] hover:to-[#D93F04] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_10px_22px_-8px_rgba(234,76,8,0.5)] cursor-pointer transition-all"
+                      >
+                        <span>{isTableOrder ? 'Checkout' : 'Order Setup'}</span>
+                        <ArrowRight className="w-4 h-4 text-white" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
         )}
-      </div>
-    </div>
+      </AnimatePresence>
+    </MotionConfig>
   );
 }

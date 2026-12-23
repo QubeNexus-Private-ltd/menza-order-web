@@ -52,7 +52,8 @@ export function useOrderPayment() {
           ...orderPayload,
           paymentMode: orderTypeId === 3 ? 'CASH_ON_DELIVERY' : 'COUNTER_CASH',
           paymentStatus: 'Pending',
-          orderStatus: 'Confirmed',
+          orderStatus: 'Placed',
+          requiresCashierConfirmation: true,
         });
         const placed = res?.data || res;
         const placedId = placed?.id || placed?.orderId;
@@ -96,7 +97,7 @@ export function useOrderPayment() {
           description: `Order at ${restaurantName || 'Restaurant'}`,
           orderId: rzpOrderId,
           prefill: { name: cleanName, contact: cleanPhone },
-          themeColor: '#D33401',
+          themeColor: '#E85D04',
         });
 
         await api.verifyRazorpayPayment({
@@ -114,6 +115,7 @@ export function useOrderPayment() {
           paymentOrderId: rzpRes.razorpay_order_id,
           razorpayOrderId: rzpRes.razorpay_order_id,
           razorpayPaymentId: rzpRes.razorpay_payment_id,
+          razorpayAccountId: rzpInit?.razorpayAccountId || undefined,
         });
         try {
           localStorage.removeItem(`pending_rzp_order_${rzpOrderId}`);

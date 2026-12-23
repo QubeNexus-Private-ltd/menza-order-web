@@ -31,7 +31,7 @@ export default function PartnerPromotionSection({
 
       <div className="relative grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center p-6 sm:p-8 lg:p-10">
         <div className="lg:col-span-8 space-y-4">
-          <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#D33401]/20 border border-[#D33401]/45 text-[11px] font-extrabold uppercase tracking-[0.14em] text-amber-200">
+          <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#E85D04]/20 border border-[#E85D04]/45 text-[11px] font-extrabold uppercase tracking-[0.14em] text-amber-200">
             <LayoutDashboard className="w-3.5 h-3.5" />
             <span>For Restaurant Owners · MenzaPOS</span>
           </span>
@@ -64,7 +64,7 @@ export default function PartnerPromotionSection({
         <div className="lg:col-span-4 flex flex-col sm:flex-row lg:flex-col gap-3 lg:items-end">
           <Link
             to="/staff"
-            className="w-full lg:w-fit px-6 h-12 rounded-2xl bg-[#D33401] hover:bg-[#b82d01] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-lg transition-colors no-underline"
+            className="w-full lg:w-fit px-6 h-12 rounded-2xl bg-[#E85D04] hover:bg-[#D94E04] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-lg transition-colors no-underline"
           >
             <QrCode className="w-4 h-4 shrink-0" />
             <span>Open Staff POS Portal</span>

@@ -117,6 +117,9 @@ export interface Order {
   pickupToken?: string;
   tokenNumber?: string | number;
   TokenNumber?: string | number;
+  handoverOtp?: string | null;
+  isHandoverOtpVerified?: boolean;
+  requiresHandoverOtp?: boolean;
   isOnline?: boolean;
   isSettled?: boolean;
   requiresCashierConfirmation?: boolean;
@@ -222,6 +225,35 @@ export interface NearbyCuisineOption {
   slug: string;
   storeCount: number;
   imageUrl?: string | null;
+}
+
+export interface NearbyDishMatch {
+  itemId: number;
+  restaurantId: number;
+  encryptedRestaurantId: string;
+  restaurantName: string;
+  restaurantLogoUrl?: string | null;
+  restaurantBannerImageUrl?: string | null;
+  itemName: string;
+  itemDescription?: string | null;
+  categoryName?: string | null;
+  imageUrl?: string | null;
+  price: number;
+  quantity?: number;
+  unitId?: number | null;
+  unitName?: string | null;
+  isVeg: boolean;
+  isSpicy?: boolean;
+  preparationTimeMinutes?: number;
+  isOpen?: boolean;
+  distanceKm?: number | null;
+  estimatedRoadDistanceKm?: number | null;
+  isWithinDeliveryRadius?: boolean;
+  isDeliveryEnabled?: boolean;
+  deliveryFee?: number;
+  freeDeliveryAbove?: number | null;
+  ratingAvg?: number;
+  avgPrepTimeMinutes?: number;
 }
 
 export interface NearbyRestaurantCard {

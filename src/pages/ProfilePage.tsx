@@ -9,10 +9,13 @@ import {
   MapPin,
   Package,
   ShieldCheck,
+  FileText,
+  Trash2,
   User,
   X,
 } from 'lucide-react';
 import * as api from '../services/api';
+import { ENV } from '../config/env';
 import { useMarketplace } from '../context/MarketplaceContext';
 import { getEffectiveOrderStatus, isTerminalOrderStatus } from '@shared/orderStatus';
 
@@ -103,7 +106,7 @@ export default function ProfilePage() {
       <section className="rounded-3xl bg-white border border-[#EAE5DC] p-5 sm:p-6 shadow-2xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="w-14 h-14 rounded-2xl bg-[#FFF1EC] border border-[#FFDCD0] text-[#D33401] font-black text-lg flex items-center justify-center shrink-0">
+            <div className="w-14 h-14 rounded-2xl bg-[#FFF4EC] border border-[#F7DEC9] text-[#E85D04] font-black text-lg flex items-center justify-center shrink-0">
               {savedCustomer ? initials || <User className="w-6 h-6" /> : <User className="w-6 h-6" />}
             </div>
 
@@ -125,7 +128,7 @@ export default function ProfilePage() {
                           setDraftName(hasCustomName ? savedCustomer.name : '');
                           setEditingName(true);
                         }}
-                        className="inline-flex items-center gap-1 text-[11px] font-bold text-[#D33401] hover:underline cursor-pointer"
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-[#E85D04] hover:underline cursor-pointer"
                       >
                         <Edit3 className="w-3 h-3" />
                         <span>{hasCustomName ? 'Edit name' : 'Add your name'}</span>
@@ -150,7 +153,7 @@ export default function ProfilePage() {
                 returnTo: '/profile',
                 reason: 'Enter your mobile number to sync orders, GST invoices & saved addresses.',
               }}
-              className="px-4 py-2.5 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-xs font-extrabold shrink-0 transition-colors no-underline inline-flex items-center gap-1.5 shadow-2xs"
+              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] hover:from-[#F26B0A] hover:to-[#D93F04] text-white text-xs font-extrabold shrink-0 transition-all no-underline inline-flex items-center gap-1.5 shadow-2xs"
             >
               <span>Sign In</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -167,12 +170,12 @@ export default function ProfilePage() {
               value={draftName}
               onChange={(e) => setDraftName(e.target.value)}
               placeholder="Enter your name"
-              className="flex-1 h-10 rounded-xl border border-[#E0DDD8] bg-[#FAF7F2] px-3.5 text-base sm:text-xs font-semibold text-[#18181B] focus:border-[#D33401] focus:bg-white focus:outline-none"
+              className="flex-1 h-10 rounded-xl border border-[#E0DDD8] bg-[#FAF7F2] px-3.5 text-base sm:text-xs font-semibold text-[#18181B] focus:border-[#E85D04] focus:bg-white focus:outline-none"
             />
             <button
               type="submit"
               disabled={!draftName.trim()}
-              className="h-10 px-4 rounded-xl bg-[#D33401] hover:bg-[#b82d01] text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              className="h-10 px-4 rounded-xl bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] hover:from-[#F26B0A] hover:to-[#D93F04] text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
             >
               <Check className="w-3.5 h-3.5" />
               <span>Save</span>
@@ -218,14 +221,14 @@ export default function ProfilePage() {
       <section className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <Link
           to="/orders"
-          className="rounded-2xl bg-white border border-[#EAE5DC] hover:border-[#D33401]/50 p-4 sm:p-5 flex items-center justify-between gap-3 shadow-2xs transition-all no-underline group"
+          className="rounded-2xl bg-white border border-[#EAE5DC] hover:border-[#E85D04]/50 p-4 sm:p-5 flex items-center justify-between gap-3 shadow-2xs transition-all no-underline group"
         >
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="w-11 h-11 rounded-2xl bg-[#FFF1EC] text-[#D33401] flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-2xl bg-[#FFF4EC] text-[#E85D04] flex items-center justify-center shrink-0">
               <Package className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <div className="text-sm font-black text-[#18181B] group-hover:text-[#D33401] transition-colors">
+              <div className="text-sm font-black text-[#18181B] group-hover:text-[#E85D04] transition-colors">
                 My Orders &amp; Bills
               </div>
               <div className="text-xs text-[#747878] mt-0.5 truncate">
@@ -237,19 +240,19 @@ export default function ProfilePage() {
               </div>
             </div>
           </div>
-          <ChevronRight className="w-4 h-4 text-[#747878] group-hover:text-[#D33401] shrink-0 transition-colors" />
+          <ChevronRight className="w-4 h-4 text-[#747878] group-hover:text-[#E85D04] shrink-0 transition-colors" />
         </Link>
 
         <Link
           to="/addresses"
-          className="rounded-2xl bg-white border border-[#EAE5DC] hover:border-[#D33401]/50 p-4 sm:p-5 flex items-center justify-between gap-3 shadow-2xs transition-all no-underline group"
+          className="rounded-2xl bg-white border border-[#EAE5DC] hover:border-[#E85D04]/50 p-4 sm:p-5 flex items-center justify-between gap-3 shadow-2xs transition-all no-underline group"
         >
           <div className="flex items-center gap-3.5 min-w-0">
             <div className="w-11 h-11 rounded-2xl bg-[#E7F0EA] text-[#2F4B37] flex items-center justify-center shrink-0">
               <MapPin className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <div className="text-sm font-black text-[#18181B] group-hover:text-[#D33401] transition-colors">
+              <div className="text-sm font-black text-[#18181B] group-hover:text-[#E85D04] transition-colors">
                 Saved Addresses
               </div>
               <div className="text-xs text-[#747878] mt-0.5 truncate">
@@ -261,8 +264,62 @@ export default function ProfilePage() {
               </div>
             </div>
           </div>
-          <ChevronRight className="w-4 h-4 text-[#747878] group-hover:text-[#D33401] shrink-0 transition-colors" />
+          <ChevronRight className="w-4 h-4 text-[#747878] group-hover:text-[#E85D04] shrink-0 transition-colors" />
         </Link>
+      </section>
+
+      {/* Legal, Policies & Account Deletion (Play Store / App Store / DPDP Compliance) */}
+      <section className="rounded-3xl bg-white border border-[#EAE5DC] shadow-2xs overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-[#F2EEE8] flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <FileText className="w-4 h-4 text-[#E85D04]" />
+            <h2 className="text-xs font-black uppercase tracking-wider text-[#18181B]">
+              Legal, Policies &amp; Account
+            </h2>
+          </div>
+          <span className="text-[10.5px] font-bold text-[#747878]">Menza Platform</span>
+        </div>
+        <div className="divide-y divide-[#F2EEE8]">
+          {[
+            { to: '/terms', label: 'Terms of Service', desc: 'Ordering & platform usage terms' },
+            { to: '/privacy', label: 'Privacy Policy', desc: 'DPDP Act 2023 data & consent notice' },
+            { to: '/refund-policy', label: 'Cancellation & Refund Policy', desc: 'Order refund & payout timelines' },
+          ].map((item) => (
+            <Link
+              key={item.to}
+              to={item.to}
+              className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-[#FAF7F2] transition-colors no-underline group"
+            >
+              <div className="min-w-0">
+                <div className="text-xs sm:text-[13px] font-extrabold text-[#18181B] group-hover:text-[#E85D04] transition-colors">
+                  {item.label}
+                </div>
+                <div className="text-[11px] text-[#747878] mt-0.5">{item.desc}</div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[#747878] group-hover:text-[#E85D04] shrink-0" />
+            </Link>
+          ))}
+          <Link
+            to="/delete-account"
+            className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-red-50/60 transition-colors no-underline group"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Trash2 className="w-4 h-4 text-red-500 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs sm:text-[13px] font-extrabold text-red-600">
+                  Delete Account &amp; Data
+                </div>
+                <div className="text-[11px] text-[#747878] mt-0.5">
+                  Request permanent removal of your customer profile
+                </div>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-red-400 shrink-0" />
+          </Link>
+        </div>
+        <div className="px-5 py-2.5 bg-[#FAF7F2] border-t border-[#F2EEE8] text-[10.5px] text-[#747878]">
+          Ordering &amp; POS software powered by <strong className="text-[#52525B]">Menza</strong> ({ENV.PLATFORM_LEGAL_NAME})
+        </div>
       </section>
 
       {/* Sign Out (when signed in) */}
