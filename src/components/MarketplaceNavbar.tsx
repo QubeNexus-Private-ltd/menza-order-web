@@ -8,6 +8,7 @@ import {
   Home,
   MapPin,
   QrCode,
+  RefreshCw,
   Search,
   User,
   UtensilsCrossed,
@@ -16,6 +17,7 @@ import {
 import { useMarketplace } from '../context/MarketplaceContext';
 import { ENV } from '../config/env';
 import { isTerminalOrderStatus, getEffectiveOrderStatus } from '@shared/orderStatus';
+import { getStoreStatusLabel, isStoreAcceptingOrders } from '@shared/storeStatusUtils';
 import { cleanImageUrl } from './RestaurantCard';
 
 export default function MarketplaceNavbar() {
@@ -28,6 +30,8 @@ export default function MarketplaceNavbar() {
     activeTable,
     activeTableId,
     storeOperatingStatus,
+    storeStatusRefreshing,
+    refreshStoreOperatingStatus,
     localOrders,
     activeOrder,
     cartItems,
@@ -131,7 +135,8 @@ export default function MarketplaceNavbar() {
     ? `/store/${encodeURIComponent(activeEncRestId)}`
     : '/';
 
-  const isStoreOpen = storeOperatingStatus?.isCurrentlyOpen !== false;
+  const isStoreOpen = isStoreAcceptingOrders(storeOperatingStatus);
+  const storeStatusLabel = getStoreStatusLabel(storeOperatingStatus, true);
   const tableDisplay =
     activeTable?.tableNumber || activeTable?.tableName || activeTableId || null;
 
@@ -205,8 +210,22 @@ export default function MarketplaceNavbar() {
                         isStoreOpen ? 'bg-[#16A34A]' : 'bg-red-500'
                       }`}
                     />
-                    {isStoreOpen ? 'Open' : 'Closed'}
+                    {storeStatusLabel}
                   </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void refreshStoreOperatingStatus();
+                    }}
+                    disabled={storeStatusRefreshing}
+                    title={`Refresh status (${storeStatusLabel})`}
+                    aria-label="Refresh restaurant open status"
+                    className="hidden xl:inline-flex items-center justify-center w-5 h-5 rounded-full text-[#71717A] hover:text-[#E85D04] hover:bg-[#FFF4EC] transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${storeStatusRefreshing ? 'animate-spin' : ''}`} />
+                  </button>
                 </div>
                 <div className="text-[9.5px] font-bold text-[#71717A] tracking-[0.08em] mt-1 flex items-center gap-1.5 uppercase">
                   {tableDisplay ? (

@@ -13,6 +13,7 @@ import {
   MapPin,
   MessageSquareText,
   Pencil,
+  RefreshCw,
   ShieldCheck,
   ShoppingBag,
   Store,
@@ -33,6 +34,11 @@ import {
   getItemEffectiveUnitPrice,
 } from '@shared/cartUtils';
 import { resolveStorePaymentCapabilities } from '@shared/paymentUtils';
+import {
+  getStoreClosedMessage,
+  getStoreStatusLabel,
+  isStoreAcceptingOrders,
+} from '@shared/storeStatusUtils';
 
 const GUEST_PROFILE_KEY = 'menza_guest_profile';
 const ORDER_REMARKS_KEY = 'menza_order_remarks';
@@ -44,6 +50,8 @@ export default function CheckoutPage() {
   const {
     catalog,
     storeOperatingStatus,
+    storeStatusRefreshing,
+    refreshStoreOperatingStatus,
     activeTable,
     activeTableId,
     cartItems,
@@ -185,8 +193,16 @@ export default function CheckoutPage() {
     return formatDeliveryAddressLine(activeAddress);
   };
 
+  const isStoreOpen = isStoreAcceptingOrders(storeOperatingStatus);
+  const storeStatusLabel = getStoreStatusLabel(storeOperatingStatus, false);
+  const storeClosedMessage = getStoreClosedMessage(storeOperatingStatus);
+
   const handlePlaceOrder = async () => {
     setFormError(null);
+    if (!isStoreOpen) {
+      setFormError(storeClosedMessage);
+      return;
+    }
     if (paymentCaps.onlinePaymentUnavailableReason && !paymentCaps.allowPayAtCounterOrCod) {
       setFormError(paymentCaps.onlinePaymentUnavailableReason);
       return;
@@ -416,6 +432,30 @@ export default function CheckoutPage() {
         <div className="px-3.5 sm:px-0 grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
           {/* LEFT COLUMN: Modular White Cards */}
           <div className="lg:col-span-8 space-y-4">
+            {!isStoreOpen && (
+              <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <AlertCircle className="w-4.5 h-4.5 text-red-600 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-black text-red-800">{storeStatusLabel}</div>
+                    <p className="text-[11.5px] font-medium text-red-700 mt-0.5 leading-snug">
+                      {storeClosedMessage}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void refreshStoreOperatingStatus()}
+                  disabled={storeStatusRefreshing}
+                  aria-label="Refresh restaurant status"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-red-200 hover:bg-red-100/60 text-red-700 text-[11px] font-extrabold shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${storeStatusRefreshing ? 'animate-spin' : ''}`} />
+                  <span>Refresh</span>
+                </button>
+              </div>
+            )}
+
             {/* 1. Fulfillment & Verification Card */}
             <section className="rounded-3xl bg-white border border-[#EAE4DC] p-4 sm:p-6 space-y-3.5 shadow-[0_8px_28px_-16px_rgba(24,24,27,0.08)]">
               <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -924,9 +964,9 @@ export default function CheckoutPage() {
 
                 <button
                   type="button"
-                  disabled={submitting || Boolean(paymentCaps.onlinePaymentUnavailableReason && !paymentCaps.allowPayAtCounterOrCod)}
+                  disabled={!isStoreOpen || submitting || Boolean(paymentCaps.onlinePaymentUnavailableReason && !paymentCaps.allowPayAtCounterOrCod)}
                   onClick={() => void handlePlaceOrder()}
-                  className="hidden lg:inline-flex w-full h-12 rounded-2xl bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] hover:from-[#F26B0A] hover:to-[#D93F04] text-white text-sm font-extrabold items-center justify-center gap-2 shadow-[0_10px_22px_-8px_rgba(234,76,8,0.5)] cursor-pointer disabled:opacity-60 transition-all"
+                  className="hidden lg:inline-flex w-full h-12 rounded-2xl bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] hover:from-[#F26B0A] hover:to-[#D93F04] text-white text-sm font-extrabold items-center justify-center gap-2 shadow-[0_10px_22px_-8px_rgba(234,76,8,0.5)] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed transition-all"
                 >
                   {submitting ? (
                     <>
@@ -936,7 +976,9 @@ export default function CheckoutPage() {
                   ) : (
                     <>
                       <span>
-                        {!savedCustomer
+                        {!isStoreOpen
+                          ? storeStatusLabel
+                          : !savedCustomer
                           ? 'Sign In to Order'
                           : `${paymentMethod === 'ONLINE' ? 'Pay & Place Order' : 'Place Order'} · ₹${pricing.grandTotal.toFixed(
                               0
@@ -971,9 +1013,9 @@ export default function CheckoutPage() {
               </div>
               <button
                 type="button"
-                disabled={submitting || Boolean(paymentCaps.onlinePaymentUnavailableReason && !paymentCaps.allowPayAtCounterOrCod)}
+                disabled={!isStoreOpen || submitting || Boolean(paymentCaps.onlinePaymentUnavailableReason && !paymentCaps.allowPayAtCounterOrCod)}
                 onClick={() => void handlePlaceOrder()}
-                className="flex-1 max-w-[235px] h-12 rounded-2xl bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] hover:from-[#F26B0A] hover:to-[#D93F04] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_10px_22px_-8px_rgba(234,76,8,0.5)] cursor-pointer disabled:opacity-60 transition-all"
+                className="flex-1 max-w-[235px] h-12 rounded-2xl bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] hover:from-[#F26B0A] hover:to-[#D93F04] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_10px_22px_-8px_rgba(234,76,8,0.5)] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed transition-all"
               >
                 {submitting ? (
                   <>
@@ -983,7 +1025,9 @@ export default function CheckoutPage() {
                 ) : (
                   <>
                     <span>
-                      {!savedCustomer
+                      {!isStoreOpen
+                        ? storeStatusLabel
+                        : !savedCustomer
                         ? 'Sign In to Order'
                         : paymentMethod === 'ONLINE'
                         ? 'Pay & Place Order'

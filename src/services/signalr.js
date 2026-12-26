@@ -16,6 +16,7 @@ const kitchenProgressListeners = new Set();
 const serviceRequestResolvedListeners = new Set();
 const tableStatusListeners = new Set();
 const menuItemAvailabilityListeners = new Set();
+const reconnectListeners = new Set();
 
 /* =========================================================
    AUDIO CHIME & BROWSER NOTIFICATIONS
@@ -125,10 +126,10 @@ export async function startSignalRConnection(restaurantId = null, orderId = null
       hubConnection.state === 'Reconnecting')
   ) {
     if (hubConnection.state === 'Connected') {
-      if (restaurantId && restaurantId !== currentRestaurantId) {
+      if (restaurantId && String(restaurantId) !== currentRestaurantId) {
         joinRestaurantGroup(restaurantId);
       }
-      if (orderId && orderId !== currentOrderId) {
+      if (orderId && String(orderId) !== currentOrderId) {
         joinOrderGroup(orderId);
       }
     }
@@ -369,6 +370,9 @@ export async function startSignalRConnection(restaurantId = null, orderId = null
       logger.signalr('SIGNALR_CONNECTED', 'SignalR reconnected successfully', { connectionId });
       if (currentRestaurantId) await joinRestaurantGroup(currentRestaurantId);
       if (currentOrderId) await joinOrderGroup(currentOrderId);
+      reconnectListeners.forEach((cb) => {
+        try { cb(); } catch (e) { console.error(e); }
+      });
     });
 
     hubConnection.onclose((err) => {
@@ -532,6 +536,18 @@ export function onMenuItemAvailabilityChanged(callback) {
   }
   return () => {
     menuItemAvailabilityListeners.delete(callback);
+  };
+}
+
+/**
+ * Subscribe to SignalR reconnect events for one-shot state resync (no polling)
+ */
+export function onReconnected(callback) {
+  if (typeof callback === 'function') {
+    reconnectListeners.add(callback);
+  }
+  return () => {
+    reconnectListeners.delete(callback);
   };
 }
 

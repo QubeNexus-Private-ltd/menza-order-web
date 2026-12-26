@@ -13,6 +13,7 @@ import {
   Leaf,
   Pencil,
   Plus,
+  RefreshCw,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
@@ -27,6 +28,11 @@ import OrderStepBar from '../components/OrderStepBar';
 import { BagHeaderWatermark, CartBagItemCard, CartStorePill } from '../components/CartBagCards';
 import CartSuggestionsRail from '../components/CartSuggestionsRail';
 import { calculateCartPricingSummary, formatRoundOff } from '@shared/cartUtils';
+import {
+  getStoreClosedMessage,
+  getStoreStatusLabel,
+  isStoreAcceptingOrders,
+} from '@shared/storeStatusUtils';
 
 const ORDER_REMARKS_KEY = 'menza_order_remarks';
 const EASE = [0.22, 1, 0.36, 1] as const;
@@ -43,6 +49,9 @@ export default function CartPage() {
   const {
     cartItems,
     catalog,
+    storeOperatingStatus,
+    storeStatusRefreshing,
+    refreshStoreOperatingStatus,
     activeTableId,
     preferredOrderMode,
     updateCartItemQuantity,
@@ -88,6 +97,9 @@ export default function CartPage() {
     : 2;
 
   const summary = calculateCartPricingSummary(cartItems, catalog, orderTypeId, isTableOrder);
+  const isStoreOpen = isStoreAcceptingOrders(storeOperatingStatus);
+  const storeStatusLabel = getStoreStatusLabel(storeOperatingStatus, false);
+  const storeClosedMessage = getStoreClosedMessage(storeOperatingStatus);
   const storeName =
     catalog?.restaurantName || cartItems[0]?.restaurantName || '';
   const storeEncId =
@@ -201,6 +213,27 @@ export default function CartPage() {
         <div className="px-3.5 sm:px-0 grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
           {/* LEFT: Food Item Cards, Complete Your Meal & Kitchen Note */}
           <div className="lg:col-span-8 space-y-4">
+            {!isStoreOpen && (
+              <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-black text-red-800">{storeStatusLabel}</div>
+                  <p className="text-[11.5px] font-medium text-red-700 mt-0.5 leading-snug">
+                    {storeClosedMessage}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void refreshStoreOperatingStatus()}
+                  disabled={storeStatusRefreshing}
+                  aria-label="Refresh restaurant status"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-red-200 hover:bg-red-100/60 text-red-700 text-[11px] font-extrabold shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${storeStatusRefreshing ? 'animate-spin' : ''}`} />
+                  <span>Refresh</span>
+                </button>
+              </div>
+            )}
+
             {/* Delivery Minimum Progress Banner */}
             {showMinOrderBar && (
               <div
@@ -417,10 +450,17 @@ export default function CartPage() {
                   </Link>
                   <button
                     type="button"
+                    disabled={!isStoreOpen}
                     onClick={() => navigate(isTableOrder ? '/checkout' : '/delivery')}
-                    className="col-span-3 h-12 rounded-2xl bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] hover:from-[#F26B0A] hover:to-[#D93F04] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_10px_22px_-8px_rgba(234,76,8,0.5)] cursor-pointer transition-all"
+                    className="col-span-3 h-12 rounded-2xl bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] hover:from-[#F26B0A] hover:to-[#D93F04] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_10px_22px_-8px_rgba(234,76,8,0.5)] cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed transition-all"
                   >
-                    <span>{isTableOrder ? 'Checkout' : 'Order Setup'}</span>
+                    <span>
+                      {!isStoreOpen
+                        ? storeStatusLabel
+                        : isTableOrder
+                        ? 'Checkout'
+                        : 'Order Setup'}
+                    </span>
                     <ArrowRight className="w-4 h-4 text-white" />
                   </button>
                 </div>
@@ -464,10 +504,17 @@ export default function CartPage() {
               </Link>
               <button
                 type="button"
+                disabled={!isStoreOpen}
                 onClick={() => navigate(isTableOrder ? '/checkout' : '/delivery')}
-                className="flex-[1.3] h-11.5 rounded-2xl bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] hover:from-[#F26B0A] hover:to-[#D93F04] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_10px_22px_-8px_rgba(234,76,8,0.5)] cursor-pointer transition-all"
+                className="flex-[1.3] h-11.5 rounded-2xl bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] hover:from-[#F26B0A] hover:to-[#D93F04] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_10px_22px_-8px_rgba(234,76,8,0.5)] cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed transition-all"
               >
-                <span>{isTableOrder ? 'Checkout' : 'Order Setup'}</span>
+                <span>
+                  {!isStoreOpen
+                    ? storeStatusLabel
+                    : isTableOrder
+                    ? 'Checkout'
+                    : 'Order Setup'}
+                </span>
                 <ArrowRight className="w-4 h-4 text-white" />
               </button>
             </div>
