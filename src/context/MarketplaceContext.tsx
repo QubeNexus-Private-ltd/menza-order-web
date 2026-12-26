@@ -184,6 +184,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeOrderRef = useRef<Order | null>(activeOrder);
   const catalogRef = useRef<any>(catalog);
+  const catalogRequestIdRef = useRef<number>(0);
 
   useEffect(() => {
     activeOrderRef.current = activeOrder;
@@ -248,10 +249,14 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   // Load initial cart & recover Razorpay/Cashfree pending orders once on mount
   useEffect(() => {
     let mounted = true;
+    const mountRequestId = catalogRequestIdRef.current;
     (async () => {
       try {
         const loaded = await api.getCart();
-        if (mounted && loaded) syncCartState(loaded);
+        // Avoid overwriting a cart reset triggered by a QR/store load that fired concurrently on mount
+        if (mounted && loaded && mountRequestId === catalogRequestIdRef.current) {
+          syncCartState(loaded);
+        }
       } catch {}
     })();
 
@@ -278,7 +283,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
             if (isPaid && parsed?.orderPayload) {
               const placed = await api.placeOrder({
                 ...parsed.orderPayload,
+                paymentMode: 'RAZORPAY',
                 paymentStatus: 'Paid',
+                orderStatus: 'Confirmed',
                 paymentOrderId: rzpOrderId,
                 razorpayOrderId: rzpOrderId,
               });
@@ -311,17 +318,41 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       const cleanEnc = (encId || '').trim();
       if (!cleanEnc) return null;
 
+      const requestId = ++catalogRequestIdRef.current;
       setCatalogLoading(true);
       setCatalogError(null);
 
       try {
         const data = await api.getMenuCatalogByEncryptedId(cleanEnc, tableId);
+        // Ignore superseded responses from rapid restaurant switching / repeated QR scans
+        if (requestId !== catalogRequestIdRef.current) return null;
+
         if (!data || !Array.isArray(data.items) || data.items.length === 0) {
           setCatalogError('invalid');
           if (!options.silent) {
             showToast('Restaurant menu not found or link expired.', 'error');
           }
           return null;
+        }
+
+        // Enforce strict single-restaurant-per-cart rule centrally before exposing the new storefront
+        const cartSwitch = await api.ensureCartForRestaurant(
+          data.restaurantId,
+          data.restaurantName || ''
+        );
+        if (requestId !== catalogRequestIdRef.current) return null;
+        syncCartState(cartSwitch.cart);
+        if (cartSwitch.wasCleared) {
+          setReplaceCartConflict(null);
+          setCartDrawerOpen(false);
+          if (!options.silent) {
+            showToast(
+              cartSwitch.previousRestaurantName
+                ? `Your cart from ${cartSwitch.previousRestaurantName} was cleared for ${data.restaurantName}.`
+                : `Started a fresh cart for ${data.restaurantName}.`,
+              'info'
+            );
+          }
         }
 
         setCatalog(data);
@@ -348,15 +379,18 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
             tableId ? String(tableId) : null,
             tableId ? String(tableId) : null
           );
+          if (requestId !== catalogRequestIdRef.current) return null;
           if (prof) {
             setStoreOperatingStatus(prof);
             setActiveTable(prof.activeTable || data.activeTable || null);
           } else {
             const op = await api.getStoreOperatingStatus(data.restaurantId);
+            if (requestId !== catalogRequestIdRef.current) return null;
             setStoreOperatingStatus(op);
             setActiveTable(data.activeTable || null);
           }
         } catch {
+          if (requestId !== catalogRequestIdRef.current) return null;
           setActiveTable(data.activeTable || null);
         }
 
@@ -373,6 +407,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
         return data;
       } catch (err: any) {
+        if (requestId !== catalogRequestIdRef.current) return null;
         const isNet = !navigator.onLine || err?.code === 'ERR_NETWORK' || err?.code === 'ECONNABORTED' || err?.response?.status >= 500;
         setCatalogError(isNet ? 'network' : 'invalid');
         if (!options.silent) {
@@ -385,10 +420,12 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         }
         return null;
       } finally {
-        setCatalogLoading(false);
+        if (requestId === catalogRequestIdRef.current) {
+          setCatalogLoading(false);
+        }
       }
     },
-    [navigate, showToast]
+    [navigate, showToast, syncCartState]
   );
 
   const clearActiveStore = useCallback(() => {
@@ -426,6 +463,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         payload.quantity,
         {
           item: enrichedItem,
+          restaurantName: payload.targetRestaurantName,
           variantId: enrichedItem.variantId,
           variantName: enrichedItem.variantName,
           modifiers: enrichedItem.modifiers,
@@ -484,7 +522,10 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     if (!replaceCartConflict) return;
     const pending = replaceCartConflict.pendingAddition;
     setReplaceCartConflict(null);
-    await api.clearCart();
+    await api.clearCart({
+      restaurantId: pending.targetRestaurantId,
+      restaurantName: pending.targetRestaurantName,
+    });
     await executeAddToCart(pending);
     showToast(`Started a fresh cart from ${pending.targetRestaurantName}.`, 'info');
   }, [replaceCartConflict, executeAddToCart, showToast]);
@@ -506,7 +547,11 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   );
 
   const clearCart = useCallback(async () => {
-    const cleared = await api.clearCart();
+    const currentCatalog = catalogRef.current;
+    const cleared = await api.clearCart({
+      restaurantId: currentCatalog?.restaurantId ?? null,
+      restaurantName: currentCatalog?.restaurantName ?? '',
+    });
     syncCartState(cleared);
   }, [syncCartState]);
 
@@ -519,8 +564,12 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       }
       const encId = String(order.encryptedRestaurantId || api.encryptRestaurantId(order.restaurantId || 1));
       const storeCatalog = await loadRestaurantCatalog(encId, null, { silent: true });
-      await api.clearCart();
       const targetRestId = Number(order.restaurantId || storeCatalog?.restaurantId || 1);
+      const targetRestName = String(order.restaurantName || storeCatalog?.restaurantName || '');
+      await api.clearCart({
+        restaurantId: targetRestId,
+        restaurantName: targetRestName,
+      });
       for (const it of itemsToAdd) {
         const itemId = Number(it.itemId || it.id || 0);
         if (!itemId) continue;
@@ -532,8 +581,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
             item: {
               ...it,
               restaurantId: targetRestId,
-              restaurantName: order.restaurantName || storeCatalog?.restaurantName,
+              restaurantName: targetRestName,
             },
+            restaurantName: targetRestName,
             variantId: it.variantId,
             variantName: it.variantName,
             modifiers: it.modifiers,
@@ -548,6 +598,43 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     },
     [loadRestaurantCatalog, syncCartState, showToast, navigate]
   );
+
+  const mergeOrderPreserveTotals = useCallback((existing: any, incoming: any) => {
+    if (!existing) return incoming;
+    if (!incoming) return existing;
+    const pickPositive = (incVal: any, prevVal: any) => {
+      const incNum = Number(incVal ?? 0);
+      if (Number.isFinite(incNum) && incNum > 0) return incNum;
+      const prevNum = Number(prevVal ?? 0);
+      return Number.isFinite(prevNum) && prevNum > 0 ? prevNum : (incVal ?? prevVal ?? 0);
+    };
+    const mergedItems =
+      Array.isArray(incoming.items) && incoming.items.length > 0
+        ? incoming.items
+        : Array.isArray(existing.items)
+        ? existing.items
+        : [];
+    return {
+      ...existing,
+      ...incoming,
+      items: mergedItems,
+      totalAmount: pickPositive(incoming.totalAmount ?? incoming.TotalAmount, existing.totalAmount ?? existing.TotalAmount),
+      orderAmount: pickPositive(incoming.orderAmount ?? incoming.OrderAmount, existing.orderAmount ?? existing.OrderAmount),
+      subTotal: pickPositive(incoming.subTotal ?? incoming.SubTotal, existing.subTotal ?? existing.SubTotal),
+      itemTotal: pickPositive(incoming.itemTotal ?? incoming.ItemTotal, existing.itemTotal ?? existing.ItemTotal),
+      cgstAmount: pickPositive(incoming.cgstAmount ?? incoming.cgst, existing.cgstAmount ?? existing.cgst),
+      sgstAmount: pickPositive(incoming.sgstAmount ?? incoming.sgst, existing.sgstAmount ?? existing.sgst),
+      taxAmount: pickPositive(incoming.taxAmount ?? incoming.TaxAmount, existing.taxAmount ?? existing.TaxAmount),
+      deliveryFee: pickPositive(incoming.deliveryFee ?? incoming.DeliveryFee, existing.deliveryFee ?? existing.DeliveryFee),
+      deliveryGstAmount: pickPositive(
+        incoming.deliveryGstAmount ?? incoming.DeliveryGstAmount,
+        existing.deliveryGstAmount ?? existing.DeliveryGstAmount
+      ),
+      restaurantName: incoming.restaurantName || existing.restaurantName,
+      paymentMode: incoming.paymentMode || existing.paymentMode,
+      paymentStatus: incoming.paymentStatus || existing.paymentStatus,
+    };
+  }, []);
 
   const refreshOrdersList = useCallback(async () => {
     try {
@@ -569,19 +656,66 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           } else {
             const incomingSt = getEffectiveOrderStatus(ord);
             const prevSt = getEffectiveOrderStatus(existing);
-            byId.set(oid, shouldAcceptOrderStatusUpdate(prevSt, incomingSt) ? { ...existing, ...ord } : existing);
+            byId.set(
+              oid,
+              shouldAcceptOrderStatusUpdate(prevSt, incomingSt)
+                ? mergeOrderPreserveTotals(existing, ord)
+                : mergeOrderPreserveTotals(ord, existing)
+            );
           }
         }
       );
-      const merged = Array.from(byId.values()).sort(
+
+      // Hydrate orders missing totals or still active directly from the authoritative /track/{id} endpoint
+      const sortedInitial = Array.from(byId.values()).sort(
         (a: any, b: any) => Number(b.id || b.orderId || 0) - Number(a.id || a.orderId || 0)
       );
-      setLocalOrders(merged);
-      api.saveLocalOrders(merged);
+      setLocalOrders(sortedInitial);
+      api.saveLocalOrders(sortedInitial);
+
+      const toHydrate = sortedInitial
+        .filter((ord: any) => {
+          const oid = Number(ord?.id || ord?.orderId || 0);
+          if (!oid) return false;
+          const total = Number(ord?.totalAmount || ord?.orderAmount || 0);
+          const st = getEffectiveOrderStatus(ord);
+          const hasItems = Array.isArray(ord?.items) && ord.items.length > 0;
+          return total <= 0 || !hasItems || !isTerminalOrderStatus(st);
+        })
+        .slice(0, 15);
+
+      if (toHydrate.length > 0) {
+        const fetched = await Promise.all(
+          toHydrate.map(async (ord: any) => {
+            const oid = Number(ord?.id || ord?.orderId || 0);
+            try {
+              const fresh = await api.getOrder(oid, phone || '');
+              return fresh ? { oid, fresh } : null;
+            } catch {
+              return null;
+            }
+          })
+        );
+        let changed = false;
+        fetched.forEach((entry) => {
+          if (!entry) return;
+          const existing = byId.get(entry.oid);
+          if (!existing) return;
+          byId.set(entry.oid, mergeOrderPreserveTotals(existing, entry.fresh));
+          changed = true;
+        });
+        if (changed) {
+          const hydrated = Array.from(byId.values()).sort(
+            (a: any, b: any) => Number(b.id || b.orderId || 0) - Number(a.id || a.orderId || 0)
+          );
+          setLocalOrders(hydrated);
+          api.saveLocalOrders(hydrated);
+        }
+      }
     } catch {
       setLocalOrders(api.getLocalOrders());
     }
-  }, [savedCustomer?.mobileNumber, savedCustomer?.mobile]);
+  }, [savedCustomer?.mobileNumber, savedCustomer?.mobile, mergeOrderPreserveTotals]);
 
   useEffect(() => {
     if (savedCustomer?.mobileNumber || savedCustomer?.mobile) {
@@ -620,7 +754,17 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           const prevStatus = getEffectiveOrderStatus(current);
           const nextStatus = getEffectiveOrderStatus(fresh);
           if (!current || shouldAcceptOrderStatusUpdate(prevStatus, nextStatus)) {
-            setActiveOrderState(fresh);
+            setActiveOrderState(mergeOrderPreserveTotals(current, fresh));
+          }
+        } else {
+          // Keep cached orders in Your Orders in sync even if not the active order
+          const existingList = api.getLocalOrders();
+          const idx = existingList.findIndex((o: any) => Number(o.id || o.orderId) === freshId);
+          if (idx >= 0) {
+            const updatedList = [...existingList];
+            updatedList[idx] = mergeOrderPreserveTotals(existingList[idx], fresh);
+            api.saveLocalOrders(updatedList);
+            setLocalOrders(updatedList);
           }
         }
         return fresh;
@@ -713,6 +857,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           if (pendingPayload) {
             const finalOrder = await api.placeOrder({
               ...pendingPayload,
+              paymentMode: 'CASHFREE',
               paymentStatus: 'Paid',
               orderStatus: 'Confirmed',
               paymentOrderId: cfOrderId,
@@ -759,7 +904,11 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       if (currId && evtOrderId === currId) {
         const prevStatus = getEffectiveOrderStatus(curr);
         if (shouldAcceptOrderStatusUpdate(prevStatus, incomingStatus)) {
-          const merged = { ...curr, ...evt, orderStatus: incomingStatus, status: incomingStatus };
+          const merged = mergeOrderPreserveTotals(curr, {
+            ...evt,
+            orderStatus: incomingStatus,
+            status: incomingStatus,
+          });
           setActiveOrderState(merged);
           if (incomingStatus === 'Cancelled') {
             showToast(`Order #${currId} was cancelled by the restaurant.`, 'error');

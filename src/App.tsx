@@ -99,7 +99,7 @@ function HomeOrLegacyRoute() {
     loadRestaurantCatalog,
   } = useMarketplace();
 
-  const legacyR = searchParams.get('r') || searchParams.get('encRestId');
+  const legacyR = searchParams.get('r') || searchParams.get('encRestId') || searchParams.get('restId');
   const legacyTrackId = searchParams.get('trackOrderId');
 
   if (legacyTrackId) {
