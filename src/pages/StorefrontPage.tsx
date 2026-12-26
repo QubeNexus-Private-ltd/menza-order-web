@@ -37,6 +37,11 @@ import {
   getCartLineKey,
   getItemEffectiveUnitPrice,
 } from '@shared/cartUtils';
+import {
+  getStoreClosedMessage,
+  getStoreStatusLabel,
+  isStoreAcceptingOrders,
+} from '@shared/storeStatusUtils';
 
 type DietaryFilter = 'all' | 'veg' | 'nonveg';
 
@@ -69,6 +74,8 @@ export default function StorefrontPage() {
   const {
     catalog,
     storeOperatingStatus,
+    storeStatusRefreshing,
+    refreshStoreOperatingStatus,
     activeTable,
     activeTableId,
     catalogLoading,
@@ -284,7 +291,10 @@ export default function StorefrontPage() {
     return null;
   }
 
-  const isStoreOpen = storeOperatingStatus?.isCurrentlyOpen !== false;
+  const isStoreOpen = isStoreAcceptingOrders(storeOperatingStatus);
+  const storeStatusLabel = getStoreStatusLabel(storeOperatingStatus, false);
+  const storeStatusCompactLabel = getStoreStatusLabel(storeOperatingStatus, true);
+  const storeClosedMessage = getStoreClosedMessage(storeOperatingStatus);
   const isDeliveryAllowed = !isTableOrder && catalog.isDeliveryEnabled !== false;
   const isDineInAllowed = catalog.isDineInEnabled !== false;
   const isPickupAllowed = catalog.isSelfPickupEnabled !== false;
@@ -354,6 +364,13 @@ export default function StorefrontPage() {
     }
 
     if (totalQty === 0) {
+      if (!isStoreOpen) {
+        return (
+          <span className="inline-flex items-center justify-center px-3 py-1.5 rounded-full bg-zinc-100 border border-zinc-200 text-[11px] font-bold text-zinc-500">
+            {storeStatusCompactLabel}
+          </span>
+        );
+      }
       return (
         <button
           type="button"
@@ -373,10 +390,11 @@ export default function StorefrontPage() {
       return (
         <button
           type="button"
+          disabled={!isStoreOpen}
           onClick={() => setSelectedDish(item)}
           className={`${
             compact ? 'h-8 px-3 text-[11px]' : 'h-9 px-3.5 text-xs'
-          } rounded-full bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] hover:from-[#F26B0A] hover:to-[#D93F04] text-white font-extrabold inline-flex items-center gap-1 shadow-xs cursor-pointer shrink-0`}
+          } rounded-full bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] hover:from-[#F26B0A] hover:to-[#D93F04] text-white font-extrabold inline-flex items-center gap-1 shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0`}
         >
           <span>In Cart ({totalQty})</span>
           <Plus className="w-3 h-3" />
@@ -407,9 +425,10 @@ export default function StorefrontPage() {
         <span className="w-5 text-center text-xs font-black tabular-nums">{totalQty}</span>
         <button
           type="button"
+          disabled={!isStoreOpen}
           onClick={() => void requestAddToCart(item, { quantity: 1 })}
           aria-label={`Add one more ${item.itemName || item.name}`}
-          className={`${compact ? 'w-7 h-8' : 'w-8 h-9'} flex items-center justify-center hover:bg-[#D94E04] transition-colors cursor-pointer`}
+          className={`${compact ? 'w-7 h-8' : 'w-8 h-9'} flex items-center justify-center hover:bg-[#D94E04] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed`}
         >
           <Plus className="w-3 h-3" />
         </button>
@@ -598,14 +617,26 @@ export default function StorefrontPage() {
 
           {/* Mobile Banner Corner Badges */}
           <div className="sm:hidden absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
-            <span
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold text-white shadow-xs ${
-                isStoreOpen ? 'bg-[#16A34A]' : 'bg-red-600'
-              }`}
-            >
-              <span className={`w-1.5 h-1.5 rounded-full bg-white ${isStoreOpen ? 'animate-pulse' : ''}`} />
-              {isStoreOpen ? 'Open Now' : 'Closed'}
-            </span>
+            <div className="inline-flex items-center gap-1.5">
+              <span
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold text-white shadow-xs ${
+                  isStoreOpen ? 'bg-[#16A34A]' : 'bg-red-600'
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full bg-white ${isStoreOpen ? 'animate-pulse' : ''}`} />
+                {storeStatusLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => void refreshStoreOperatingStatus()}
+                disabled={storeStatusRefreshing}
+                aria-label="Refresh restaurant open status"
+                title="Refresh open/closed status"
+                className="w-7 h-7 rounded-full bg-black/60 backdrop-blur-md border border-white/20 text-white inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${storeStatusRefreshing ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
             {catalog.ratingAvg > 0 && (
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/70 backdrop-blur-md border border-white/15 text-[11px] font-extrabold text-white">
                 <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
@@ -648,8 +679,19 @@ export default function StorefrontPage() {
                   }`}
                 >
                   <span className={`w-1.5 h-1.5 rounded-full bg-white ${isStoreOpen ? 'animate-pulse' : ''}`} />
-                  {isStoreOpen ? 'Open Now' : 'Currently Closed'}
+                  {storeStatusLabel}
                 </span>
+                <button
+                  type="button"
+                  onClick={() => void refreshStoreOperatingStatus()}
+                  disabled={storeStatusRefreshing}
+                  aria-label="Refresh restaurant open status"
+                  title="Refresh open/closed status"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/20 text-[11px] font-bold text-white cursor-pointer disabled:opacity-50 transition-colors"
+                >
+                  <RefreshCw className={`w-3 h-3 ${storeStatusRefreshing ? 'animate-spin' : ''}`} />
+                  <span className="hidden lg:inline">Refresh</span>
+                </button>
 
                 {catalog.ratingAvg > 0 && (
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-[11px] font-extrabold text-white">
@@ -745,6 +787,27 @@ export default function StorefrontPage() {
             )}
           </div>
         </div>
+
+        {!isStoreOpen && (
+          <div className="mx-4 sm:mx-6 mt-3 px-4 py-3 rounded-2xl bg-red-50 border border-red-200 text-xs font-bold text-red-900 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="font-black text-red-800">{storeStatusLabel}</div>
+                <p className="font-medium text-red-700 mt-0.5 leading-snug">{storeClosedMessage}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshStoreOperatingStatus()}
+              disabled={storeStatusRefreshing}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-red-200 hover:bg-red-100/60 text-red-700 text-[11px] font-extrabold shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${storeStatusRefreshing ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+          </div>
+        )}
 
         {tableBlockedMessage && (
           <div className="mx-4 sm:mx-6 mt-3 px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900 flex items-center gap-2">

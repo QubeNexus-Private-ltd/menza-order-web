@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import * as api from '../services/api';
 import { openRazorpayCheckout } from '../services/razorpayPayment';
 import { useMarketplace } from '../context/MarketplaceContext';
+import { getStoreClosedMessage, isStoreAcceptingOrders } from '@shared/storeStatusUtils';
 
 export interface ExecuteOrderPaymentParams {
   orderPayload: Record<string, any>;
@@ -26,7 +27,7 @@ export interface ExecuteOrderPaymentParams {
  */
 export function useOrderPayment() {
   const navigate = useNavigate();
-  const { clearCart, setActiveOrderState, showToast } = useMarketplace();
+  const { clearCart, setActiveOrderState, showToast, refreshStoreOperatingStatus } = useMarketplace();
   const [submitting, setSubmitting] = useState(false);
 
   const executeOrderPayment = async ({
@@ -46,6 +47,12 @@ export function useOrderPayment() {
   }: ExecuteOrderPaymentParams) => {
     setSubmitting(true);
     try {
+      // One-shot server check at submit time (no polling) so we never charge a customer for a closed store
+      const latestStatus = await refreshStoreOperatingStatus(restaurantId, { silent: true });
+      if (latestStatus && !isStoreAcceptingOrders(latestStatus)) {
+        throw new Error(getStoreClosedMessage(latestStatus));
+      }
+
       // Branch 1: Counter / COD Checkout
       if (paymentMethod === 'COUNTER') {
         const res = await api.placeOrder({

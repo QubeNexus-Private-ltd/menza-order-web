@@ -12,6 +12,11 @@ import {
 } from '@shared/orderStatus';
 import { checkCartStoreConflict } from '@shared/cartUtils';
 import {
+  getStoreClosedMessage,
+  isStoreAcceptingOrders,
+  normalizeStoreOperatingStatus,
+} from '@shared/storeStatusUtils';
+import {
   isCashfreeStatusFailed,
   isCashfreeStatusPaid,
   normalizeGatewayStatus,
@@ -66,6 +71,11 @@ interface MarketplaceContextValue {
   // Active Restaurant Catalog & Table
   catalog: any;
   storeOperatingStatus: any;
+  storeStatusRefreshing: boolean;
+  refreshStoreOperatingStatus: (
+    restaurantIdOverride?: number,
+    options?: { silent?: boolean }
+  ) => Promise<any>;
   activeTable: any;
   activeEncRestId: string;
   activeTableId: string | number | null;
@@ -158,6 +168,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   // Storefront state
   const [catalog, setCatalog] = useState<any>(null);
   const [storeOperatingStatus, setStoreOperatingStatus] = useState<any>(null);
+  const [storeStatusRefreshing, setStoreStatusRefreshing] = useState<boolean>(false);
   const [activeTable, setActiveTable] = useState<any>(null);
   const [activeEncRestId, setActiveEncRestId] = useState<string>('');
   const [activeTableId, setActiveTableId] = useState<string | number | null>(null);
@@ -371,24 +382,21 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
         api.saveRecentRestaurant(data);
 
-        // Fetch store profile (including activeTable & operating status)
+        // Fetch store profile (including activeTable) & authoritative operating status in parallel
         try {
-          const prof = await api.getStoreProfile(
-            data.encryptedRestaurantId || cleanEnc,
-            data.restaurantId,
-            tableId ? String(tableId) : null,
-            tableId ? String(tableId) : null
-          );
+          const [prof, op] = await Promise.all([
+            api.getStoreProfile(
+              data.encryptedRestaurantId || cleanEnc,
+              data.restaurantId,
+              tableId ? String(tableId) : null,
+              tableId ? String(tableId) : null
+            ),
+            api.getStoreOperatingStatus(data.restaurantId),
+          ]);
           if (requestId !== catalogRequestIdRef.current) return null;
-          if (prof) {
-            setStoreOperatingStatus(prof);
-            setActiveTable(prof.activeTable || data.activeTable || null);
-          } else {
-            const op = await api.getStoreOperatingStatus(data.restaurantId);
-            if (requestId !== catalogRequestIdRef.current) return null;
-            setStoreOperatingStatus(op);
-            setActiveTable(data.activeTable || null);
-          }
+          const mergedStatus = normalizeStoreOperatingStatus(op || prof, prof || null);
+          setStoreOperatingStatus(mergedStatus);
+          setActiveTable(prof?.activeTable || data.activeTable || null);
         } catch {
           if (requestId !== catalogRequestIdRef.current) return null;
           setActiveTable(data.activeTable || null);
@@ -428,8 +436,52 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     [navigate, showToast, syncCartState]
   );
 
+  const refreshStoreOperatingStatus = useCallback(
+    async (restaurantIdOverride?: number, options: { silent?: boolean } = {}) => {
+      const rId = Number(
+        restaurantIdOverride ||
+          catalogRef.current?.restaurantId ||
+          activeOrderRef.current?.restaurantId ||
+          0
+      );
+      if (!rId) return null;
+      if (!options.silent) setStoreStatusRefreshing(true);
+      try {
+        const op = await api.getStoreOperatingStatus(rId);
+        if (op) {
+          let normalized: any = null;
+          setStoreOperatingStatus((prev: any) => {
+            normalized = normalizeStoreOperatingStatus(op, prev);
+            return normalized;
+          });
+          if (!options.silent) {
+            const open = isStoreAcceptingOrders(op);
+            showToast(
+              open ? 'Restaurant is open and accepting orders.' : getStoreClosedMessage(op),
+              open ? 'success' : 'warning'
+            );
+          }
+          return normalized || op;
+        }
+        if (!options.silent) {
+          showToast('Unable to refresh restaurant status right now.', 'error');
+        }
+        return null;
+      } catch {
+        if (!options.silent) {
+          showToast('Unable to refresh restaurant status right now.', 'error');
+        }
+        return null;
+      } finally {
+        if (!options.silent) setStoreStatusRefreshing(false);
+      }
+    },
+    [showToast]
+  );
+
   const clearActiveStore = useCallback(() => {
     setCatalog(null);
+    setStoreOperatingStatus(null);
     setActiveTable(null);
     setActiveTableId(null);
     setActiveEncRestId('');
@@ -491,6 +543,15 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       const targetEncId = String(store?.encryptedRestaurantId || activeEncRestId || '');
       const targetRestName = String(store?.restaurantName || 'this restaurant');
 
+      const activeCatalogRestId = Number(catalogRef.current?.restaurantId || 0);
+      if (
+        (!targetRestId || targetRestId === activeCatalogRestId) &&
+        !isStoreAcceptingOrders(storeOperatingStatus)
+      ) {
+        showToast(getStoreClosedMessage(storeOperatingStatus), 'warning');
+        return false;
+      }
+
       const pending: PendingCartAddition = {
         item,
         quantity: opts.quantity || 1,
@@ -515,7 +576,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       await executeAddToCart(pending);
       return true;
     },
-    [cartItems, activeEncRestId, executeAddToCart]
+    [cartItems, activeEncRestId, storeOperatingStatus, executeAddToCart, showToast]
   );
 
   const confirmReplaceCart = useCallback(async () => {
@@ -922,7 +983,29 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
     const unsubStoreOp = signalrService.onStoreOperatingStatusChanged((evt: any) => {
       if (!active || !evt) return;
-      setStoreOperatingStatus((prev: any) => ({ ...prev, ...evt }));
+      const evtRestId = Number(evt.restaurantId ?? evt.RestaurantId ?? 0);
+      const currentRestId = Number(catalogRef.current?.restaurantId || restaurantIdForSocket || 0);
+      if (evtRestId && currentRestId && evtRestId !== currentRestId) return;
+
+      setStoreOperatingStatus((prev: any) => {
+        const next = normalizeStoreOperatingStatus(evt, prev);
+        const wasOpen = isStoreAcceptingOrders(prev);
+        const isNowOpen = isStoreAcceptingOrders(next);
+        if (prev && wasOpen !== isNowOpen) {
+          showToast(
+            isNowOpen
+              ? 'Restaurant is now open for ordering!'
+              : getStoreClosedMessage(next),
+            isNowOpen ? 'success' : 'warning'
+          );
+        }
+        return next;
+      });
+    });
+
+    const unsubReconnect = signalrService.onReconnected(() => {
+      if (!active || !restaurantIdForSocket) return;
+      void refreshStoreOperatingStatus(restaurantIdForSocket, { silent: true });
     });
 
     const unsubMenuAvail = signalrService.onMenuItemAvailabilityChanged((evt: any) => {
@@ -944,9 +1027,10 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       active = false;
       unsubStatus();
       unsubStoreOp();
+      unsubReconnect();
       unsubMenuAvail();
     };
-  }, [restaurantIdForSocket, trackedOrderIdForSocket, refreshOrdersList, setActiveOrderState, showToast]);
+  }, [restaurantIdForSocket, trackedOrderIdForSocket, refreshOrdersList, refreshStoreOperatingStatus, setActiveOrderState, showToast]);
 
   // Background polling resilience when activeOrder is non-terminal
   useEffect(() => {
@@ -1003,6 +1087,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         logoutCustomer,
         catalog,
         storeOperatingStatus,
+        storeStatusRefreshing,
+        refreshStoreOperatingStatus,
         activeTable,
         activeEncRestId,
         activeTableId,
