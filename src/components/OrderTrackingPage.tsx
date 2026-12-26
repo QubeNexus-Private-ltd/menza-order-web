@@ -33,6 +33,8 @@ import {
   Copy,
   ArrowLeft,
   Bike,
+  Star,
+  MessageSquare,
   X,
   Send,
   Eye,
@@ -45,6 +47,8 @@ import { QRCodeSVG } from 'qrcode.react';
 import * as api from '../services/api';
 import * as signalrService from '../services/signalr';
 import { OrderWhatsAppService } from '../services/whatsAppService';
+import OrderReviewModal, { OrderReviewData } from './OrderReviewModal';
+import { formatIstDateTime } from '../utils/dateTime';
 import { Order, OrderItem } from '../types';
 import { ENV } from '../config/env';
 
@@ -94,8 +98,13 @@ function numberToWordsINR(amount: number): string {
   return result.trim() + ' Rupees Only';
 }
 
-// Stage progress normalizer
-function getStepperStage(orderStatus?: string | null, kitchenStatus?: string | null): number {
+// Stage progress normalizer (6 steps 0..5 for Home Delivery; 5 steps 0..4 for Self-Pickup / Dine-In)
+function getStepperStage(
+  orderStatus?: string | null,
+  kitchenStatus?: string | null,
+  isHomeDelivery = false,
+  isSelfPickup = false
+): number {
   const os = String(orderStatus || '').toUpperCase().trim();
   const ks = String(kitchenStatus || '').toUpperCase().trim();
 
@@ -103,26 +112,36 @@ function getStepperStage(orderStatus?: string | null, kitchenStatus?: string | n
     return -1;
   }
 
-  if (
+  if (os === 'DELIVERYFAILED' || os === 'DELIVERY_FAILED' || os === 'FAILED_DELIVERY') {
+    return -2;
+  }
+
+  // For Home Delivery & Self-Pickup, never let a Dine-In kitchen status ("SERVED") jump straight to Delivered/Picked Up.
+  if (isHomeDelivery) {
+    if (os === 'SETTLED' || os === 'COMPLETED' || os === 'DELIVERED') {
+      return 5;
+    }
+    if (os === 'OUTFORDELIVERY' || os === 'OUT_FOR_DELIVERY' || os === 'DISPATCHED') {
+      return 4;
+    }
+    if (os === 'READY' || os === 'SERVED' || ks === 'READY' || ks === 'SERVED') {
+      return 3;
+    }
+  } else if (
     os === 'SETTLED' ||
     os === 'COMPLETED' ||
-    os === 'SERVED' ||
-    os === 'DELIVERED' ||
     os === 'PICKEDUP' ||
     os === 'PICKED_UP' ||
-    ks === 'SERVED' ||
-    ks === 'COMPLETED'
+    (!isSelfPickup && (os === 'SERVED' || os === 'DELIVERED' || ks === 'SERVED' || ks === 'COMPLETED'))
   ) {
     return 4;
   }
 
-  if (
-    os === 'READY' ||
-    os === 'OUTFORDELIVERY' ||
-    os === 'OUT_FOR_DELIVERY' ||
-    os === 'DISPATCHED' ||
-    ks === 'READY'
-  ) {
+  if (os === 'OUTFORDELIVERY' || os === 'OUT_FOR_DELIVERY' || os === 'DISPATCHED') {
+    return isHomeDelivery ? 4 : 3;
+  }
+
+  if (os === 'READY' || (isSelfPickup && os === 'SERVED') || ks === 'READY' || (isSelfPickup && ks === 'SERVED')) {
     return 3;
   }
 
@@ -145,15 +164,16 @@ function getStepperStage(orderStatus?: string | null, kitchenStatus?: string | n
   return 0;
 }
 
-// 5-Step timeline tailored by order mode
+// 6-step timeline for Home Delivery; 5-step timeline for Self-Pickup / Dine-In
 function getTimelineSteps(isHomeDelivery: boolean, isSelfPickup: boolean) {
   if (isHomeDelivery) {
     return [
       { id: 0, title: 'Placed', subtitle: 'Order received', icon: Clock },
       { id: 1, title: 'Confirmed', subtitle: 'Kitchen accepted', icon: CheckCircle2 },
       { id: 2, title: 'Preparing', subtitle: 'Chef cooking', icon: Flame },
-      { id: 3, title: 'Ready / Dispatch', subtitle: 'Packed for delivery', icon: Bike },
-      { id: 4, title: 'Delivered', subtitle: 'Delivered to door', icon: Check },
+      { id: 3, title: 'Ready', subtitle: 'Packed for dispatch', icon: ShoppingBag },
+      { id: 4, title: 'Out for Delivery', subtitle: 'On the way to you', icon: Bike },
+      { id: 5, title: 'Delivered', subtitle: 'Delivered to door', icon: Check },
     ];
   }
   if (isSelfPickup) {
@@ -307,6 +327,22 @@ export default function OrderTrackingPage({
   const [whatsappModalOpen, setWhatsappModalOpen] = useState<boolean>(false);
   const [whatsappPhone, setWhatsappPhone] = useState<string>('');
 
+  // Customer Rating & Feedback
+  const [existingReview, setExistingReview] = useState<OrderReviewData | null>(null);
+  const [reviewModalOpen, setReviewModalOpen] = useState<boolean>(false);
+  const [reviewInitialStar, setReviewInitialStar] = useState<number>(0);
+
+  useEffect(() => {
+    if (!cleanOrderId || isExplicitDemo) return;
+    let active = true;
+    api.getOrderReview(cleanOrderId).then((rev) => {
+      if (active && rev) setExistingReview(rev);
+    });
+    return () => {
+      active = false;
+    };
+  }, [cleanOrderId, isExplicitDemo]);
+
   const showToast = (msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(null), 3000);
@@ -444,6 +480,7 @@ export default function OrderTrackingPage({
     !isExplicitSelfPickup &&
       (activeOrderData.isHomeDelivery ||
         orderTypeIdNum === 3 ||
+        Number(activeOrderData.deliveryFee || 0) > 0 ||
         deliveryTypeLower.includes('delivery') ||
         Boolean(activeOrderData.deliveryAddress) ||
         tableNameLower === 'home delivery')
@@ -505,9 +542,11 @@ export default function OrderTrackingPage({
     : 0;
   const tax = cleanGst ? Number(activeOrderData.taxAmount || (cgst + sgst)) : 0;
   const discount = Number(activeOrderData.discountAmount || 0);
+  const platformFee = Number(activeOrderData.platformFee || 0);
+  const platformFeeGstAmount = Number(activeOrderData.platformFeeGstAmount || 0);
   const rawInvoiceTotal = Math.max(
     0,
-    Number((subTotal - discount + tax + deliveryFee + deliveryGstAmount).toFixed(2))
+    Number((subTotal - discount + tax + deliveryFee + deliveryGstAmount + platformFee + platformFeeGstAmount).toFixed(2))
   );
   const roundedInvoiceTotal = Math.floor(rawInvoiceTotal + 0.5 + 1e-9);
   const apiInvoiceTotal = Number(activeOrderData.totalAmount || 0);
@@ -519,7 +558,7 @@ export default function OrderTrackingPage({
     (Boolean(activeOrderData.isSettled) && String(activeOrderData.paymentMode || '').toUpperCase() !== 'DIRECT_UPI');
 
   // Payment Mode Resolution: accurately extract paymentMode from the API response
-  const paymentMode = (
+  const rawPaymentMode = (
     activeOrderData.paymentMode ||
     activeOrderData.PaymentMode ||
     activeOrderData.paymentMethod ||
@@ -528,6 +567,14 @@ export default function OrderTrackingPage({
     activeOrderData.PaymentType ||
     ''
   ).toString().trim();
+
+  const paymentMode =
+    rawPaymentMode ||
+    ((activeOrderData as any).razorpayPaymentId || (activeOrderData as any).razorpayOrderId
+      ? 'RAZORPAY'
+      : (activeOrderData as any).cashfreeOrderId
+      ? 'CASHFREE'
+      : '');
 
   // Every bill / invoice is issued strictly by the respective restaurant.
   // GST Tax Invoice applies only when that restaurant has a registered GSTNumber.
@@ -542,23 +589,32 @@ export default function OrderTrackingPage({
   const foodCgstPct = Number(activeOrderData.cgstPercentage ?? (hasFoodGst ? 2.5 : 0));
   const foodSgstPct = Number(activeOrderData.sgstPercentage ?? (hasFoodGst ? 2.5 : 0));
 
-  const orderTimeFormatted = activeOrderData.createdDateUtc || activeOrderData.createdAt
-    ? new Date(activeOrderData.createdDateUtc || activeOrderData.createdAt!).toLocaleString('en-IN', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: true,
-      })
-    : 'Just now';
+  const orderTimeFormatted = formatIstDateTime(
+    activeOrderData.createdDateUtc || activeOrderData.createdAt,
+    'Just now'
+  );
 
   const billUrl = typeof window !== 'undefined'
     ? window.location.href
     : `https://menzaorder.co.in/bill/${cleanOrderId || '1048'}`;
 
-  const currentStage = getStepperStage(activeOrderData.orderStatus, activeOrderData.kitchenStatus);
+  const currentStage = getStepperStage(
+    activeOrderData.orderStatus,
+    activeOrderData.kitchenStatus,
+    isHomeDelivery,
+    isSelfPickup
+  );
   const isCancelled = currentStage === -1;
+  const isDeliveryFailed = currentStage === -2;
+  const finalStage = isHomeDelivery ? 5 : 4;
+  const payStatusUpper = String(activeOrderData.paymentStatus || '').toUpperCase().trim();
+  const refundStatusLabel = payStatusUpper === 'REFUNDED'
+    ? 'Refunded'
+    : payStatusUpper === 'PARTIALLY_REFUNDED' || payStatusUpper === 'PARTIALLYREFUNDED'
+    ? 'Partially Refunded'
+    : (isCancelled && (isPaid || payStatusUpper.includes('REFUND')))
+    ? 'Refund Initiated / Pending'
+    : null;
   const timelineSteps = getTimelineSteps(isHomeDelivery, isSelfPickup);
 
   // Handlers
@@ -628,7 +684,7 @@ export default function OrderTrackingPage({
         taxAmount: tax,
         discountAmount: discount,
         grandTotal,
-        paymentMode: paymentMode || activeOrderData.paymentMode || (isPaid ? 'CASH' : 'Pending'),
+        paymentMode: paymentMode || activeOrderData.paymentMode || (isPaid ? (isSelfPickup || isHomeDelivery ? 'ONLINE' : 'PAID') : 'Pending'),
         paymentStatus: activeOrderData.paymentStatus || (isPaid ? 'PAID' : 'Pending'),
         billUrl,
         gstNumber: cleanGst || undefined,
@@ -1039,7 +1095,7 @@ export default function OrderTrackingPage({
                     <div className="flex justify-between">
                       <span className="text-slate-500 font-medium">Payment Mode:</span>
                       <strong className="text-slate-900 uppercase">
-                        {paymentMode || (isPaid ? 'CASH' : 'PENDING')}
+                        {paymentMode || (isPaid ? (isSelfPickup || isHomeDelivery ? 'ONLINE' : 'PAID') : 'PENDING')}
                       </strong>
                     </div>
                   </div>
@@ -1204,7 +1260,9 @@ export default function OrderTrackingPage({
                   {deliveryFee > 0 && (
                     <>
                       <div className="flex justify-between py-0.5 border-t border-slate-100">
-                        <span className="font-medium">Delivery Charge (SAC 996812):</span>
+                        <span className="font-medium">
+                          {hasGstBifurcation ? 'Delivery Charge (SAC 996812):' : 'Delivery Charge:'}
+                        </span>
                         <strong className="text-slate-900 tabular-nums font-bold">₹{deliveryFee.toFixed(2)}</strong>
                       </div>
                       {hasGstBifurcation && deliveryGstAmount > 0 && (
@@ -1225,6 +1283,21 @@ export default function OrderTrackingPage({
                             </div>
                           </>
                         )
+                      )}
+                    </>
+                  )}
+
+                  {platformFee > 0 && (
+                    <>
+                      <div className="flex justify-between py-0.5 border-t border-slate-100">
+                        <span className="font-medium">Platform Fee:</span>
+                        <strong className="text-slate-900 tabular-nums font-bold">₹{platformFee.toFixed(2)}</strong>
+                      </div>
+                      {platformFeeGstAmount > 0 && (
+                        <div className="flex justify-between py-0.5">
+                          <span className="font-medium">Platform Fee GST:</span>
+                          <strong className="text-slate-900 tabular-nums font-bold">₹{platformFeeGstAmount.toFixed(2)}</strong>
+                        </div>
                       )}
                     </>
                   )}
@@ -1341,11 +1414,15 @@ export default function OrderTrackingPage({
 
           const statusHeadline = isCancelled
             ? 'Order Cancelled'
+            : isDeliveryFailed
+            ? 'Delivery Attempt Failed'
             : isHomeDelivery
-            ? currentStage === 4
+            ? currentStage === 5
               ? 'Order Delivered'
+              : currentStage === 4
+              ? 'Out for Delivery'
               : currentStage === 3
-              ? 'Packed & Out for Delivery'
+              ? 'Packed & Ready for Dispatch'
               : currentStage === 2
               ? 'Kitchen is Preparing Your Meal'
               : currentStage === 1
@@ -1374,10 +1451,14 @@ export default function OrderTrackingPage({
           const statusSubtitle = isCancelled
             ? 'This order was cancelled. Check payment details or browse restaurants to place a new order.'
             : isHomeDelivery
-            ? currentStage === 4
+            ? isDeliveryFailed
+              ? 'Delivery could not be completed. Please contact the restaurant to re-attempt delivery or request support.'
+              : currentStage === 5
               ? 'Delivered to your doorstep. Thank you for ordering directly with Menza!'
+              : currentStage === 4
+              ? 'Your order is on the way! Keep your 4-digit delivery PIN ready.'
               : currentStage === 3
-              ? 'Your order has been packed and dispatched for delivery.'
+              ? 'Your order is packed and awaiting dispatch with the delivery partner.'
               : currentStage === 2
               ? 'Freshly cooking your order before packing it for dispatch.'
               : 'Restaurant kitchen has received your delivery order.'
@@ -1407,7 +1488,7 @@ export default function OrderTrackingPage({
                 <section className="rounded-3xl bg-white border border-[#EAE4DC] p-4 sm:p-5 shadow-[0_8px_28px_-16px_rgba(24,24,27,0.08)]">
                   <div
                     className={`rounded-2xl p-4 sm:p-6 flex items-end justify-between gap-3 relative overflow-hidden ${
-                      isCancelled
+                      isCancelled || isDeliveryFailed
                         ? 'bg-red-50 border border-red-200/80'
                         : 'bg-gradient-to-br from-[#ECFDF3] via-[#E5FAED] to-[#DCF6E6] border border-[#CBEBD7]'
                     }`}
@@ -1419,7 +1500,12 @@ export default function OrderTrackingPage({
                             <AlertCircle className="w-3.5 h-3.5" />
                             <span>Cancelled</span>
                           </span>
-                        ) : currentStage === 4 ? (
+                        ) : isDeliveryFailed ? (
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-red-700">
+                            <AlertCircle className="w-3.5 h-3.5" />
+                            <span>Delivery Failed</span>
+                          </span>
+                        ) : currentStage === finalStage ? (
                           <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-[#15803D]">
                             <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A]" />
                             <span>Completed</span>
@@ -1428,6 +1514,17 @@ export default function OrderTrackingPage({
                           <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-[#15803D]">
                             <span className="w-2.5 h-2.5 rounded-full bg-[#16A34A] animate-pulse" />
                             <span>Live Progress</span>
+                          </span>
+                        )}
+                        {refundStatusLabel && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-extrabold border ${
+                              payStatusUpper === 'REFUNDED'
+                                ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                : 'bg-amber-100 text-amber-800 border-amber-300'
+                            }`}
+                          >
+                            <span>{refundStatusLabel}</span>
                           </span>
                         )}
                         <span className="text-[11px] font-semibold text-[#52525B]">
@@ -1528,10 +1625,12 @@ export default function OrderTrackingPage({
                             </span>
                           </div>
                           <p className="text-xs text-[#52525B] leading-relaxed">
-                            {currentStage === 4
+                            {currentStage === 5
                               ? `Delivered by ${restaurantDisplayName}'s delivery arrangement.`
+                              : currentStage === 4
+                              ? `${restaurantDisplayName}'s delivery partner is on the way to your address. Keep your 4-digit PIN ready on arrival.`
                               : currentStage === 3
-                              ? `${restaurantDisplayName} is handling your delivery (via its own rider or an external parcel courier arranged by the restaurant). Keep your 4-digit PIN ready on arrival.`
+                              ? `${restaurantDisplayName} has packed your order and is preparing dispatch. Keep your 4-digit PIN ready.`
                               : `Delivery is managed directly by ${restaurantDisplayName} using its own delivery rider or an external parcel courier arranged by the restaurant.`}
                           </p>
                           {(deliveryHouseFlatFloor || deliveryAddress || deliveryLandmark) && (
@@ -1705,6 +1804,69 @@ export default function OrderTrackingPage({
                     </div>
                   </section>
                 )}
+
+                {/* Customer Rating & Feedback Card (post-fulfillment) */}
+                {!isCancelled &&
+                  ['SERVED', 'PICKEDUP', 'PICKED_UP', 'DELIVERED', 'COMPLETED', 'SETTLED'].includes(
+                    String(activeOrderData.orderStatus || '').trim().toUpperCase()
+                  ) && (
+                    <section className="rounded-3xl bg-white border border-[#EAE4DC] p-5 space-y-3 shadow-[0_8px_28px_-16px_rgba(24,24,27,0.08)]">
+                      {existingReview ? (
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 text-sm font-black text-[#18181B]">
+                              <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
+                              <span>Your Rating: {existingReview.overallRating}/5</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReviewInitialStar(existingReview.overallRating);
+                                setReviewModalOpen(true);
+                              }}
+                              className="text-xs font-extrabold text-[#E85D04] hover:underline cursor-pointer"
+                            >
+                              View / Edit
+                            </button>
+                          </div>
+                          {existingReview.comment && (
+                            <p className="text-xs text-[#52525B]">&ldquo;{existingReview.comment}&rdquo;</p>
+                          )}
+                          {existingReview.ownerReply && (
+                            <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-900 flex items-start gap-2">
+                              <MessageSquare className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                              <span>
+                                <strong>Restaurant Reply:</strong> {existingReview.ownerReply}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="space-y-1">
+                            <h3 className="text-sm font-black text-[#18181B]">Enjoyed your meal?</h3>
+                            <p className="text-xs text-[#71717A]">Rate your order &amp; dishes to help us improve.</p>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {[1, 2, 3, 4, 5].map((star) => (
+                              <button
+                                key={star}
+                                type="button"
+                                aria-label={`Rate ${star} stars`}
+                                onClick={() => {
+                                  setReviewInitialStar(star);
+                                  setReviewModalOpen(true);
+                                }}
+                                className="cursor-pointer hover:scale-110 transition-transform p-0.5"
+                              >
+                                <Star className="w-6 h-6 text-amber-400 hover:fill-amber-400" />
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </section>
+                  )}
 
                 {/* Items Ordered Card */}
                 <section className="rounded-3xl bg-white border border-[#EAE4DC] p-5 space-y-4 shadow-[0_8px_28px_-16px_rgba(24,24,27,0.08)]">
@@ -1889,6 +2051,19 @@ export default function OrderTrackingPage({
         </div>
       )}
 
+      <OrderReviewModal
+        open={reviewModalOpen}
+        onClose={() => setReviewModalOpen(false)}
+        order={{ ...activeOrderData, id: cleanOrderId, items: itemsList }}
+        initialStar={reviewInitialStar}
+        existingReview={existingReview}
+        customerPhone={activeOrderData.customerPhone || activeOrderData.mobileNumber}
+        customerName={activeOrderData.customerName}
+        onSubmitted={(saved) => {
+          setExistingReview(saved);
+          showToast('Thank you for your feedback!');
+        }}
+      />
     </div>
   );
 }

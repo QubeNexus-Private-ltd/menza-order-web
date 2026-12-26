@@ -5,12 +5,17 @@ import {
   Clock,
   ExternalLink,
   FileText,
+  MessageSquare,
   Package,
   RefreshCw,
   RotateCcw,
   ShoppingBag,
+  Star,
 } from 'lucide-react';
 import { useMarketplace } from '../context/MarketplaceContext';
+import * as api from '../services/api';
+import OrderReviewModal, { OrderReviewData } from '../components/OrderReviewModal';
+import { formatIstDateTime } from '../utils/dateTime';
 import {
   getEffectiveOrderStatus,
   isCancelledStatus,
@@ -28,6 +33,9 @@ export default function OrdersPage() {
   } = useMarketplace();
   const [tab, setTab] = useState<'active' | 'past'>('active');
   const [refreshing, setRefreshing] = useState(false);
+  const [reviewsByOrder, setReviewsByOrder] = useState<Record<number, OrderReviewData>>({});
+  const [reviewModalOrder, setReviewModalOrder] = useState<any | null>(null);
+  const [reviewModalInitialStar, setReviewModalInitialStar] = useState(0);
 
   useEffect(() => {
     void refreshOrdersList();
@@ -53,6 +61,35 @@ export default function OrdersPage() {
     () => combinedOrders.filter((o) => isTerminalOrderStatus(getEffectiveOrderStatus(o))),
     [combinedOrders]
   );
+
+  // Load existing reviews for completed (non-cancelled) orders
+  useEffect(() => {
+    const eligible = pastList
+      .filter((o) => !isCancelledStatus(getEffectiveOrderStatus(o)))
+      .slice(0, 15);
+    if (eligible.length === 0) return;
+    let active = true;
+    Promise.all(
+      eligible.map(async (ord) => {
+        const oid = Number(ord.id || ord.orderId || 0);
+        if (!oid) return null;
+        const rev = await api.getOrderReview(oid);
+        return rev ? { oid, rev } : null;
+      })
+    ).then((results) => {
+      if (!active) return;
+      setReviewsByOrder((prev) => {
+        const next = { ...prev };
+        results.forEach((entry) => {
+          if (entry) next[entry.oid] = entry.rev;
+        });
+        return next;
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [pastList.map((o) => Number(o.id || o.orderId || 0)).join(',')]);
 
   useEffect(() => {
     if (activeList.length === 0 && pastList.length > 0) {
@@ -166,9 +203,7 @@ export default function OrdersPage() {
                     <div className="text-[11px] text-[#747878] flex items-center gap-2 mt-0.5">
                       <Clock className="w-3 h-3" />
                       <span>
-                        {ord.createdDateUtc || ord.createdAt
-                          ? new Date(ord.createdDateUtc || ord.createdAt).toLocaleString('en-IN')
-                          : 'Recent Order'}
+                        {formatIstDateTime(ord.createdDateUtc || ord.createdAt, 'Recent Order')}
                       </span>
                       {ord.deliveryType && <span>• {ord.deliveryType}</span>}
                     </div>
@@ -195,9 +230,103 @@ export default function OrdersPage() {
                   </p>
                 )}
 
+                {isTerminalOrderStatus(status) && !cancelled && (() => {
+                  const existingReview = reviewsByOrder[Number(orderId)];
+                  if (existingReview) {
+                    return (
+                      <div className="rounded-xl bg-[#FAF7F2] border border-[#EAE5DC] px-3.5 py-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-1.5 font-extrabold text-[#18181B]">
+                            <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                            <span>You rated {existingReview.overallRating}/5</span>
+                            {existingReview.comment && (
+                              <span className="font-medium text-[#747878] truncate max-w-[180px]">
+                                · &ldquo;{existingReview.comment}&rdquo;
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReviewModalInitialStar(existingReview.overallRating);
+                              setReviewModalOrder(ord);
+                            }}
+                            className="text-[11px] font-extrabold text-[#E85D04] hover:underline cursor-pointer shrink-0"
+                          >
+                            View / Edit
+                          </button>
+                        </div>
+                        {existingReview.ownerReply && (
+                          <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 text-[11px] text-emerald-900 flex items-start gap-1.5">
+                            <MessageSquare className="w-3 h-3 text-emerald-700 shrink-0 mt-0.5" />
+                            <span>
+                              <strong>Restaurant:</strong> {existingReview.ownerReply}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="rounded-xl bg-[#FFF8F2] border border-[#F6DFC9] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-bold text-[#3F3F46]">
+                        <span>Rate this order:</span>
+                        <div className="inline-flex items-center gap-0.5">
+                          {[1, 2, 3, 4, 5].map((star) => (
+                            <button
+                              key={star}
+                              type="button"
+                              aria-label={`Rate ${star} stars`}
+                              onClick={() => {
+                                setReviewModalInitialStar(star);
+                                setReviewModalOrder(ord);
+                              }}
+                              className="cursor-pointer hover:scale-110 transition-transform p-0.5"
+                            >
+                              <Star className="w-4 h-4 text-amber-400 hover:fill-amber-400" />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReviewModalInitialStar(0);
+                          setReviewModalOrder(ord);
+                        }}
+                        className="text-[11px] font-extrabold text-[#E85D04] hover:underline cursor-pointer"
+                      >
+                        Write Feedback
+                      </button>
+                    </div>
+                  );
+                })()}
+
                 <div className="pt-3 border-t border-[#F2EEE8] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="text-sm font-black text-[#18181B] tabular-nums">
-                    Total: ₹{Number(ord.totalAmount || ord.orderAmount || 0).toFixed(2)}
+                    Total: ₹
+                    {(() => {
+                      const explicitTotal = Number(ord.totalAmount ?? ord.TotalAmount ?? 0);
+                      if (explicitTotal > 0) return explicitTotal;
+                      const base = Number(ord.orderAmount || ord.subTotal || ord.itemTotal || 0);
+                      const itemsSum = items.reduce(
+                        (acc: number, it: any) =>
+                          acc +
+                          Number(
+                            it.totalAmount ??
+                              Number(it.amount ?? it.unitPrice ?? it.price ?? 0) *
+                                Number(it.quantity || 1)
+                          ),
+                        0
+                      );
+                      const sub = base > 0 ? base : itemsSum;
+                      const tax = Number(
+                        ord.taxAmount ?? Number(ord.cgstAmount || ord.cgst || 0) + Number(ord.sgstAmount || ord.sgst || 0)
+                      );
+                      const delivery = Number(ord.deliveryFee || 0) + Number(ord.deliveryGstAmount || 0);
+                      const discount = Number(ord.discountAmount || 0);
+                      return Math.max(0, sub - discount + tax + delivery);
+                    })().toFixed(2)}
                   </div>
 
                   <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
@@ -240,6 +369,26 @@ export default function OrdersPage() {
           })}
         </div>
       )}
+
+      <OrderReviewModal
+        open={Boolean(reviewModalOrder)}
+        onClose={() => setReviewModalOrder(null)}
+        order={reviewModalOrder}
+        initialStar={reviewModalInitialStar}
+        existingReview={
+          reviewModalOrder
+            ? reviewsByOrder[Number(reviewModalOrder.id || reviewModalOrder.orderId || 0)] || null
+            : null
+        }
+        customerPhone={savedCustomer?.mobileNumber}
+        customerName={savedCustomer?.name}
+        onSubmitted={(saved) => {
+          const oid = Number(saved?.orderId || reviewModalOrder?.id || reviewModalOrder?.orderId || 0);
+          if (oid) {
+            setReviewsByOrder((prev) => ({ ...prev, [oid]: saved }));
+          }
+        }}
+      />
     </div>
   );
 }

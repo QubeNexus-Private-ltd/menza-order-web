@@ -56,7 +56,13 @@ export default function StorefrontPage() {
   const [searchParams] = useSearchParams();
 
   const effectiveEncId =
-    paramSlug || paramEncId || searchParams.get('r') || searchParams.get('encRestId') || searchParams.get('slug') || '';
+    paramSlug ||
+    paramEncId ||
+    searchParams.get('r') ||
+    searchParams.get('encRestId') ||
+    searchParams.get('slug') ||
+    searchParams.get('restId') ||
+    '';
   const effectiveTableId =
     paramTableId || searchParams.get('tableId') || searchParams.get('t') || null;
 

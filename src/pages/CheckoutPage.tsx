@@ -166,7 +166,8 @@ export default function CheckoutPage() {
         storeOperatingStatus,
         gatewayConfig,
         orderTypeId,
-        isTableOrder
+        isTableOrder,
+        ENV.DIRECT_SAAS_MODE
       ),
     [catalog, storeOperatingStatus, gatewayConfig, orderTypeId, isTableOrder]
   );
@@ -186,6 +187,10 @@ export default function CheckoutPage() {
 
   const handlePlaceOrder = async () => {
     setFormError(null);
+    if (paymentCaps.onlinePaymentUnavailableReason && !paymentCaps.allowPayAtCounterOrCod) {
+      setFormError(paymentCaps.onlinePaymentUnavailableReason);
+      return;
+    }
     if (cartItems.length === 0) {
       setFormError('Your cart is empty.');
       return;
@@ -616,6 +621,8 @@ export default function CheckoutPage() {
                   <p className="text-[11px] text-[#71717A] mt-0.5">
                     {paymentCaps.requireOnlinePayment
                       ? `Prepaid online payment required for ${orderTypeId === 3 ? 'Home Delivery' : 'Self Pickup'} orders`
+                      : paymentCaps.allowOnlinePayment && paymentCaps.hasRazorpay
+                      ? 'Pay online securely via Razorpay or pay at the restaurant counter'
                       : 'Pay online securely or settle at the restaurant counter'}
                   </p>
                 </div>
@@ -628,6 +635,12 @@ export default function CheckoutPage() {
                     : ''
                 } gap-3`}
               >
+                {paymentCaps.onlinePaymentUnavailableReason && (
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs font-semibold text-amber-800 flex items-start gap-2.5">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                    <span>{paymentCaps.onlinePaymentUnavailableReason}</span>
+                  </div>
+                )}
                 {paymentCaps.allowOnlinePayment && (
                   <button
                     type="button"
@@ -649,13 +662,17 @@ export default function CheckoutPage() {
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="text-xs sm:text-sm font-extrabold text-[#18181B]">
-                        Pay Online (UPI / Cards / Wallets)
+                        {paymentCaps.hasRazorpay
+                          ? 'Pay Online via Razorpay'
+                          : 'Pay Online (UPI / Cards / Wallets)'}
                       </div>
                       <div className="text-[11px] font-medium text-[#2F4B37] mt-0.5 flex items-center gap-1">
                         <CheckCircle2 className="w-3 h-3 text-[#3E5845] shrink-0" />
                         <span className="truncate">
                           {paymentCaps.isRazorpayOAuthConnected
-                            ? `Direct to ${storeName || 'restaurant'} · Zero surcharge`
+                            ? `UPI / Cards / Wallets · Direct to ${storeName || 'restaurant'}`
+                            : paymentCaps.hasRazorpay
+                            ? 'UPI / Cards / NetBanking / Wallets'
                             : 'Instant verification · Zero surcharge'}
                         </span>
                       </div>
@@ -907,7 +924,7 @@ export default function CheckoutPage() {
 
                 <button
                   type="button"
-                  disabled={submitting}
+                  disabled={submitting || Boolean(paymentCaps.onlinePaymentUnavailableReason && !paymentCaps.allowPayAtCounterOrCod)}
                   onClick={() => void handlePlaceOrder()}
                   className="hidden lg:inline-flex w-full h-12 rounded-2xl bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] hover:from-[#F26B0A] hover:to-[#D93F04] text-white text-sm font-extrabold items-center justify-center gap-2 shadow-[0_10px_22px_-8px_rgba(234,76,8,0.5)] cursor-pointer disabled:opacity-60 transition-all"
                 >
@@ -954,7 +971,7 @@ export default function CheckoutPage() {
               </div>
               <button
                 type="button"
-                disabled={submitting}
+                disabled={submitting || Boolean(paymentCaps.onlinePaymentUnavailableReason && !paymentCaps.allowPayAtCounterOrCod)}
                 onClick={() => void handlePlaceOrder()}
                 className="flex-1 max-w-[235px] h-12 rounded-2xl bg-gradient-to-r from-[#FF7A1A] to-[#EA4C08] hover:from-[#F26B0A] hover:to-[#D93F04] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-[0_10px_22px_-8px_rgba(234,76,8,0.5)] cursor-pointer disabled:opacity-60 transition-all"
               >

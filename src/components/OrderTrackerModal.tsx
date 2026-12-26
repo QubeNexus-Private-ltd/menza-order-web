@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { formatIstDateTime, parseUtcDate } from '../utils/dateTime';
 import {
   View,
   Text,
@@ -271,12 +272,7 @@ const getOrderTokenNumber = (ord) => {
 
 const formatOrderDate = (ord, fallback = 'Just now') => {
   const value = ord?.createdDateUtc || ord?.createdAt || ord?.CreatedDateUtc || ord?.CreatedAt;
-  return value
-    ? new Date(value).toLocaleString('en-IN', {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-      })
-    : fallback;
+  return formatIstDateTime(value, fallback);
 };
 
 const normalizeDeliveryType = (value) =>
@@ -564,8 +560,8 @@ export default function OrderTrackerModal({
 
       const list = Array.from(uniqueMap.values()).sort(
         (a: any, b: any) =>
-          new Date(b?.createdAt || b?.createdDateUtc || b?.CreatedAt || b?.CreatedDateUtc || 0).getTime() -
-          new Date(a?.createdAt || a?.createdDateUtc || a?.CreatedAt || a?.CreatedDateUtc || 0).getTime()
+          (parseUtcDate(b?.createdAt || b?.createdDateUtc || b?.CreatedAt || b?.CreatedDateUtc)?.getTime() || 0) -
+          (parseUtcDate(a?.createdAt || a?.createdDateUtc || a?.CreatedAt || a?.CreatedDateUtc)?.getTime() || 0)
       );
 
       setAllOrdersList(list);

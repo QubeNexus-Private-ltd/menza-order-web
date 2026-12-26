@@ -9,6 +9,97 @@ export interface CartConflictResult {
   existingRestaurantName?: string;
 }
 
+export interface CartRestaurantSwitchResult {
+  shouldReset: boolean;
+  existingRestaurantId: number | null;
+  existingRestaurantName?: string;
+  targetRestaurantId: number | null;
+}
+
+/**
+ * Resolves the authoritative restaurant ID currently bound to a cart.
+ * Checks cart.restaurantId first, then falls back to the first item with a positive restaurantId.
+ */
+export function getCartRestaurantId(cart: any): number | null {
+  if (!cart) return null;
+  const directId = Number(cart.restaurantId ?? 0);
+  if (Number.isFinite(directId) && directId > 0) return directId;
+
+  const items = Array.isArray(cart.items) ? cart.items : [];
+  const itemRestId = Number(items.find((i: any) => Number(i?.restaurantId ?? 0) > 0)?.restaurantId ?? 0);
+  return Number.isFinite(itemRestId) && itemRestId > 0 ? itemRestId : null;
+}
+
+/**
+ * Central single-restaurant-per-cart policy evaluator.
+ * Returns shouldReset=true whenever the cart belongs to a different restaurant —
+ * even if items are already empty but stale restaurant metadata (GST, discounts, fees) remains.
+ */
+export function resolveCartRestaurantSwitch(
+  cart: any,
+  targetRestaurantId: number | null | undefined
+): CartRestaurantSwitchResult {
+  const targetId = Number(targetRestaurantId ?? 0);
+  if (!Number.isFinite(targetId) || targetId <= 0) {
+    return {
+      shouldReset: false,
+      existingRestaurantId: getCartRestaurantId(cart),
+      existingRestaurantName: cart?.restaurantName || undefined,
+      targetRestaurantId: null,
+    };
+  }
+
+  const items = Array.isArray(cart?.items) ? cart.items : [];
+  const itemConflict = checkCartStoreConflict(items, targetId, cart?.restaurantName);
+  if (itemConflict.hasConflict) {
+    return {
+      shouldReset: true,
+      existingRestaurantId: itemConflict.existingRestaurantId,
+      existingRestaurantName: itemConflict.existingRestaurantName || cart?.restaurantName || undefined,
+      targetRestaurantId: targetId,
+    };
+  }
+
+  const existingCartRestId = getCartRestaurantId(cart);
+  const hasStaleMetadata =
+    Boolean(cart?.restaurantName) ||
+    Boolean(cart?.gstNumber) ||
+    Number(cart?.discountAmount ?? 0) > 0 ||
+    Number(cart?.deliveryFee ?? 0) > 0 ||
+    Number(cart?.platformFee ?? 0) > 0 ||
+    Number(cart?.totalAmount ?? 0) > 0 ||
+    items.length > 0;
+
+  if (existingCartRestId !== null && existingCartRestId !== targetId) {
+    return {
+      shouldReset: true,
+      existingRestaurantId: existingCartRestId,
+      existingRestaurantName:
+        items.find((i: any) => i?.restaurantName)?.restaurantName ||
+        cart?.restaurantName ||
+        undefined,
+      targetRestaurantId: targetId,
+    };
+  }
+
+  // Legacy edge case: cart had stale fees/GST/discounts with no restaurantId
+  if (existingCartRestId === null && items.length === 0 && hasStaleMetadata) {
+    return {
+      shouldReset: true,
+      existingRestaurantId: null,
+      existingRestaurantName: cart?.restaurantName || undefined,
+      targetRestaurantId: targetId,
+    };
+  }
+
+  return {
+    shouldReset: false,
+    existingRestaurantId: existingCartRestId,
+    existingRestaurantName: cart?.restaurantName || undefined,
+    targetRestaurantId: targetId,
+  };
+}
+
 export function getCartLineKey(item: {
   itemId?: number;
   id?: number;

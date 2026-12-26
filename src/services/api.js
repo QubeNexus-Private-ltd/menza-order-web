@@ -2,6 +2,10 @@ import axios from 'axios';
 import { ENV } from '../config/env';
 import { logger } from './logger';
 import {
+  getCartRestaurantId,
+  resolveCartRestaurantSwitch,
+} from '@shared/cartUtils';
+import {
   getHardwareFingerprint,
   getHardwareCanvasDeviceId,
   getHardwareFingerprintMetadata,
@@ -1516,13 +1520,20 @@ export const getMenuCatalogByEncryptedId =
       }
     }
 
-    // 3. Try /api/MenuCatalog/encrypted/:encId (only for standard encrypted IDs, never plain slugs)
-    if (!catalogData && !isSlugCandidate && !cleanEncId.startsWith('mzs_') && !cleanEncId.startsWith('mzt_')) {
+    // 3. Try /api/MenuCatalog/encrypted/:encId when Step 1 failed OR returned an empty items list
+    const resolvedCatalogEncId =
+      catalogData?.encryptedRestaurantId ||
+      (!isSlugCandidate && !cleanEncId.startsWith('mzs_') && !cleanEncId.startsWith('mzt_')
+        ? cleanEncId
+        : '');
+    const needsCatalogItemsFallback =
+      Boolean(resolvedCatalogEncId) &&
+      (!catalogData || !Array.isArray(catalogData.items) || catalogData.items.length === 0);
+
+    if (needsCatalogItemsFallback) {
       try {
         const res = await api.get(
-          `/api/MenuCatalog/encrypted/${encodeURIComponent(
-            cleanEncId
-          )}`
+          `/api/MenuCatalog/encrypted/${encodeURIComponent(resolvedCatalogEncId)}`
         );
         const resData = res?.data?.data || res?.data;
         if (
@@ -1532,8 +1543,25 @@ export const getMenuCatalogByEncryptedId =
         ) {
           decryptedRestId =
             resData?.restaurantId ||
-            decryptRestaurantId(cleanEncId);
-          catalogData = resData;
+            decryptedRestId ||
+            decryptRestaurantId(resolvedCatalogEncId);
+          // Merge while keeping live Razorpay OAuth, delivery, and storeSlug metadata from Step 1
+          catalogData = catalogData
+            ? {
+                ...resData,
+                ...catalogData,
+                categories:
+                  Array.isArray(catalogData.categories) && catalogData.categories.length > 0
+                    ? catalogData.categories
+                    : resData.categories,
+                items:
+                  Array.isArray(catalogData.items) && catalogData.items.length > 0
+                    ? catalogData.items
+                    : resData.items,
+                isLiveKitchenStatusEnabled:
+                  resData.isLiveKitchenStatusEnabled ?? catalogData.isLiveKitchenStatusEnabled,
+              }
+            : resData;
         }
       } catch (err) {
         console.log('MenuCatalog fallback failed:', err?.message);
@@ -1789,25 +1817,47 @@ export const getItems =
 ========================================================= */
 
 let inMemoryCart = null;
+let cartEpoch = 0;
 
-const createEmptyCart = () => ({
-  userId: 0,
-  deviceId: getDeviceId(),
-  restaurantId: null,
-  restaurantName: '',
-  items: [],
-  itemTotal: 0,
-  subTotal: 0,
-  discountAmount: 0,
-  taxableAmount: 0,
-  cgstAmount: 0,
-  sgstAmount: 0,
-  taxAmount: 0,
-  totalAmount: 0,
-  platformFee: 0,
-  vendorPayoutAmount: 0,
-  hasUnavailableItems: false,
-});
+const ORDER_REMARKS_STORAGE_KEY = 'menza_order_remarks';
+
+const clearSessionOrderRemarks = () => {
+  if (typeof sessionStorage === 'undefined') return;
+  try {
+    sessionStorage.removeItem(ORDER_REMARKS_STORAGE_KEY);
+  } catch {}
+};
+
+const createEmptyCart = (restaurantId = null, restaurantName = '') => {
+  const normalizedRestId =
+    Number.isFinite(Number(restaurantId)) && Number(restaurantId) > 0
+      ? Number(restaurantId)
+      : null;
+  return {
+    userId: 0,
+    deviceId: getDeviceId(),
+    restaurantId: normalizedRestId,
+    restaurantName: restaurantName ? String(restaurantName).trim() : '',
+    items: [],
+    itemTotal: 0,
+    subTotal: 0,
+    discountAmount: 0,
+    taxableAmount: 0,
+    gstNumber: null,
+    hasGst: false,
+    cgstPercentage: 0,
+    sgstPercentage: 0,
+    cgstAmount: 0,
+    sgstAmount: 0,
+    taxAmount: 0,
+    deliveryFee: 0,
+    totalAmount: 0,
+    platformFee: 0,
+    vendorPayoutAmount: 0,
+    availableOrderTypes: [],
+    hasUnavailableItems: false,
+  };
+};
 
 const getLocalCart = () => {
   if (inMemoryCart) {
@@ -1945,6 +1995,7 @@ const recalculateCart = (cart) => {
 ========================================================= */
 
 export const getCart = async () => {
+  const requestEpoch = cartEpoch;
   const localCart =
     getLocalCart();
 
@@ -1958,12 +2009,18 @@ export const getCart = async () => {
       }
     );
 
+    // Discard stale server responses if cart was cleared or switched while this request was in flight
+    if (requestEpoch !== cartEpoch) {
+      return recalculateCart(getLocalCart());
+    }
+
     if (
       res.data &&
       Array.isArray(
         res.data.items
       )
     ) {
+      const currentLocalCart = getLocalCart();
       const serverItems =
         res.data.items.map(
           (item) => ({
@@ -2066,23 +2123,50 @@ export const getCart = async () => {
           })
         );
 
+      const localRestId = getCartRestaurantId(currentLocalCart);
+      const serverRestId = getCartRestaurantId({
+        restaurantId: res.data.restaurantId,
+        items: serverItems,
+      });
+
+      // Prevent stale backend cart items from resurrecting after switching restaurants
+      if (
+        serverItems.length > 0 &&
+        localRestId !== null &&
+        serverRestId !== null &&
+        serverRestId !== localRestId
+      ) {
+        return clearCart({
+          restaurantId: localRestId,
+          restaurantName: currentLocalCart.restaurantName || '',
+        });
+      }
+
+      // Preserve the active empty restaurant binding when the server cart is empty
+      if (serverItems.length === 0 && localRestId !== null && serverRestId === null) {
+        const syncedEmpty = createEmptyCart(localRestId, currentLocalCart.restaurantName || '');
+        saveLocalCart(syncedEmpty);
+        return syncedEmpty;
+      }
+
       const availableOrderTypes =
         Array.isArray(res.data.availableOrderTypes) && res.data.availableOrderTypes.length > 0
           ? res.data.availableOrderTypes
-          : localCart.availableOrderTypes || [];
+          : currentLocalCart.availableOrderTypes || [];
 
-      const rawServerGst = res.data.gstNumber ?? localCart.gstNumber ?? null;
+      const rawServerGst = res.data.gstNumber ?? currentLocalCart.gstNumber ?? null;
       const cleanServerGst = typeof rawServerGst === 'string' && rawServerGst.trim().length > 0 ? rawServerGst.trim() : null;
       const hasServerGst = Boolean(cleanServerGst);
 
       const updated =
         recalculateCart({
-          ...localCart,
+          ...currentLocalCart,
           ...res.data,
+          restaurantId: serverRestId ?? localRestId ?? null,
           items: serverItems,
           gstNumber: cleanServerGst,
-          cgstPercentage: hasServerGst ? Number(res.data.cgstPercentage ?? localCart.cgstPercentage ?? 2.5) : 0,
-          sgstPercentage: hasServerGst ? Number(res.data.sgstPercentage ?? localCart.sgstPercentage ?? 2.5) : 0,
+          cgstPercentage: hasServerGst ? Number(res.data.cgstPercentage ?? currentLocalCart.cgstPercentage ?? 2.5) : 0,
+          sgstPercentage: hasServerGst ? Number(res.data.sgstPercentage ?? currentLocalCart.sgstPercentage ?? 2.5) : 0,
           cgstAmount: hasServerGst ? res.data.cgstAmount : 0,
           sgstAmount: hasServerGst ? res.data.sgstAmount : 0,
           availableOrderTypes,
@@ -2100,7 +2184,7 @@ export const getCart = async () => {
   }
 
   return recalculateCart(
-    localCart
+    getLocalCart()
   );
 };
 
@@ -2114,11 +2198,21 @@ export const addToCart = async (
   quantity = 1,
   options = {}
 ) => {
-  const localCart =
-    getLocalCart();
+  const targetRestId = Number(restaurantId) || 1;
+  const targetRestName = options.restaurantName || options.item?.restaurantName || '';
+  const switchCheck = resolveCartRestaurantSwitch(getLocalCart(), targetRestId);
+  const baseCart = switchCheck.shouldReset
+    ? createEmptyCart(targetRestId, targetRestName)
+    : getLocalCart();
+
+  if (switchCheck.shouldReset) {
+    cartEpoch += 1;
+    clearSessionOrderRemarks();
+    saveLocalCart(baseCart);
+  }
 
   const currentItems = [
-    ...(localCart.items || []),
+    ...(baseCart.items || []),
   ];
 
   const itemInfo =
@@ -2284,13 +2378,11 @@ export const addToCart = async (
 
   const updatedCart =
     recalculateCart({
-      ...localCart,
-      restaurantId:
-        Number(restaurantId) ||
-        1,
+      ...baseCart,
+      restaurantId: targetRestId,
       restaurantName:
-        options.restaurantName ||
-        localCart.restaurantName ||
+        targetRestName ||
+        baseCart.restaurantName ||
         '',
       items:
         currentItems,
@@ -2305,8 +2397,7 @@ export const addToCart = async (
     await api.post(
       '/api/Cart/add',
       {
-        restaurantId:
-          Number(restaurantId),
+        restaurantId: targetRestId,
 
         itemId:
           Number(itemId),
@@ -2509,16 +2600,20 @@ export const removeFromCart =
 ========================================================= */
 
 export const clearCart =
-  async () => {
-    const cleared =
-      recalculateCart({
-        ...getLocalCart(),
-        items: [],
-      });
+  async (options = {}) => {
+    const {
+      restaurantId = null,
+      restaurantName = '',
+      clearRemarks = true,
+    } = options || {};
 
-    saveLocalCart(
-      cleared
-    );
+    cartEpoch += 1;
+    const cleared = createEmptyCart(restaurantId, restaurantName);
+    saveLocalCart(cleared);
+
+    if (clearRemarks) {
+      clearSessionOrderRemarks();
+    }
 
     try {
       await api.delete(
@@ -2539,6 +2634,70 @@ export const clearCart =
 
     return cleared;
   };
+
+/**
+ * Enforces the strict one-restaurant-per-cart rule when entering or scanning a restaurant.
+ * - Same restaurantId: preserves existing cart items and totals.
+ * - Different restaurantId (or stale metadata from another store): clears items, resets all
+ *   calculated amounts & remarks, rebinds cart to the new restaurantId, and clears backend cart.
+ */
+export const ensureCartForRestaurant = async (
+  targetRestaurantId,
+  targetRestaurantName = ''
+) => {
+  const targetRestId = Number(targetRestaurantId ?? 0);
+  const currentCart = getLocalCart();
+
+  if (!Number.isFinite(targetRestId) || targetRestId <= 0) {
+    return {
+      cart: recalculateCart(currentCart),
+      wasCleared: false,
+      previousRestaurantId: null,
+      previousRestaurantName: '',
+    };
+  }
+
+  const decision = resolveCartRestaurantSwitch(currentCart, targetRestId);
+  const hadItems = Array.isArray(currentCart.items) && currentCart.items.length > 0;
+
+  if (decision.shouldReset) {
+    const clearedCart = await clearCart({
+      restaurantId: targetRestId,
+      restaurantName: targetRestaurantName,
+      clearRemarks: true,
+    });
+    return {
+      cart: clearedCart,
+      wasCleared: hadItems,
+      previousRestaurantId: decision.existingRestaurantId,
+      previousRestaurantName: decision.existingRestaurantName || '',
+    };
+  }
+
+  // Same restaurant (or fresh empty cart): bind metadata without touching items/totals
+  const nextName = targetRestaurantName || currentCart.restaurantName || '';
+  if (currentCart.restaurantId !== targetRestId || (nextName && currentCart.restaurantName !== nextName)) {
+    const bound = recalculateCart({
+      ...currentCart,
+      restaurantId: targetRestId,
+      restaurantName: nextName,
+    });
+    saveLocalCart(bound);
+    return {
+      cart: bound,
+      wasCleared: false,
+      previousRestaurantId: decision.existingRestaurantId,
+      previousRestaurantName: '',
+    };
+  }
+
+  return {
+    cart: recalculateCart(currentCart),
+    wasCleared: false,
+    previousRestaurantId: decision.existingRestaurantId,
+    previousRestaurantName: '',
+  };
+};
 
 /* =========================================================
    LOCAL ORDERS
@@ -2691,6 +2850,7 @@ const extractOrderGstCompliance = (source, baseSubtotal, discountAmount = 0) => 
     source.isHomeDelivery ||
       source.IsHomeDelivery ||
       Number(source.orderTypeId ?? source.OrderTypeId) === 3 ||
+      Number(source.deliveryFee ?? source.DeliveryFee ?? 0) > 0 ||
       String(source.deliveryType || source.DeliveryType || '')
         .toLowerCase()
         .includes('delivery')
@@ -4744,6 +4904,7 @@ export const getPaymentGatewayConfig = async (forceRefresh = false) => {
 
 export const initiateRazorpayCheckout = async (checkoutData) => {
   const restaurantId = Number(checkoutData.restaurantId) || 1;
+  const foodOrderId = checkoutData.foodOrderId ? Number(checkoutData.foodOrderId) : null;
   const amount = Number(checkoutData.amount || 0);
   const customerName = checkoutData.customerName || 'Customer';
   const customerPhone = checkoutData.customerPhone || '9999999999';
@@ -4754,6 +4915,7 @@ export const initiateRazorpayCheckout = async (checkoutData) => {
 
   const res = await api.post('/api/razorpay/initiate-checkout', {
     restaurantId,
+    ...(foodOrderId && foodOrderId > 0 ? { foodOrderId } : {}),
     amount,
     customerName,
     customerPhone,
@@ -6069,6 +6231,35 @@ export const checkDeliveryServiceability = async ({
     customerStateCode: customerStateCode || null,
   });
   return res?.data?.data || res?.data;
+};
+
+/* =========================================================
+   ORDER RATINGS & FEEDBACK
+========================================================= */
+
+export const getOrderReview = async (orderId) => {
+  if (!orderId) return null;
+  try {
+    const res = await api.get(`/api/public/store/order/${orderId}/review`);
+    return res?.data || null;
+  } catch {
+    return null;
+  }
+};
+
+export const submitOrderReview = async (orderId, payload) => {
+  const res = await api.post(`/api/public/store/order/${orderId}/review`, payload);
+  return res?.data;
+};
+
+export const getRestaurantReviews = async (restaurantId, { minRating = null, page = 1, pageSize = 10 } = {}) => {
+  if (!restaurantId) return null;
+  const params = new URLSearchParams();
+  if (minRating) params.set('minRating', String(minRating));
+  params.set('page', String(page));
+  params.set('pageSize', String(pageSize));
+  const res = await api.get(`/api/public/store/restaurant/${restaurantId}/reviews?${params.toString()}`);
+  return res?.data || null;
 };
 
 /* =========================================================

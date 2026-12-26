@@ -13,6 +13,35 @@ export interface ParsedMenzaQrResult {
 
 const NON_MENZA_PREFIXES = ['upi://', 'WIFI:', 'mailto:', 'tel:', 'sms:', 'BEGIN:VCARD', 'geo:'];
 
+const RESERVED_SLUGS = new Set([
+  'admin', 'api', 'app', 'assets', 'bill', 'cart', 'checkout',
+  'delete-account', 'delivery', 'dinein', 'favicon', 'health', 'help',
+  'invoice', 'login', 'logout', 'menu', 'orders', 'privacy', 'profile',
+  'refund-policy', 'robots', 'search', 'signin', 'signup', 'sitemap',
+  'staff', 'static', 'store', 'support', 'terms', 'track',
+  'upi-callback', 'wallet',
+]);
+
+function isMenzaHost(hostname: string): boolean {
+  const host = (hostname || '').toLowerCase();
+  if (!host) return false;
+  if (
+    host === 'dummy.com' ||
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === 'menzaorder.co.in' ||
+    host.endsWith('.menzaorder.co.in') ||
+    host === 'menza-order-web.vercel.app' ||
+    host === 'lemon-mud-097d55a00.7.azurestaticapps.net'
+  ) {
+    return true;
+  }
+  if (typeof window !== 'undefined' && window.location?.hostname) {
+    return host === window.location.hostname.toLowerCase();
+  }
+  return false;
+}
+
 export function parseMenzaQrText(decodedText: string): ParsedMenzaQrResult {
   const text = (decodedText || '').trim().replace(/[.,;:\s]+$/, '');
   if (!text) {
@@ -85,6 +114,22 @@ export function parseMenzaQrText(decodedText: string): ParsedMenzaQrResult {
       if (pathMatch) {
         if (pathMatch[1]) encId = decodeURIComponent(pathMatch[1]).trim().replace(/[.,;:\s]+$/, '');
         if (pathMatch[2]) tableId = decodeURIComponent(pathMatch[2]).trim();
+      }
+
+      // Support clean slug URLs like https://menzaorder.co.in/{storeSlug} or /{storeSlug}/table/{tableId}
+      if (!encId && isMenzaHost(u.hostname)) {
+        const slugMatch = u.pathname.match(/^\/([^/]+)(?:\/table\/([^/]+))?\/?$/i);
+        if (slugMatch && slugMatch[1]) {
+          const candidateSlug = decodeURIComponent(slugMatch[1]).trim().replace(/[.,;:\s]+$/, '');
+          if (
+            candidateSlug &&
+            !RESERVED_SLUGS.has(candidateSlug.toLowerCase()) &&
+            /^[a-z0-9][a-z0-9-]{1,99}$/i.test(candidateSlug)
+          ) {
+            encId = candidateSlug;
+            if (slugMatch[2]) tableId = decodeURIComponent(slugMatch[2]).trim();
+          }
+        }
       }
 
       if (encId) {

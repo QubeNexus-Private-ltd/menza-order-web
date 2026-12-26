@@ -107,7 +107,11 @@ export class OrderWhatsAppService {
     const billUrl = receiptData.billUrl || `${origin}/bill/${cleanOrderId}`;
 
     const cleanGst = (receiptData.gstNumber || '').trim();
-    const isHomeDelivery = Boolean(receiptData.isHomeDelivery || receiptData.orderType?.toLowerCase().includes('delivery'));
+    const isHomeDelivery = Boolean(
+      receiptData.isHomeDelivery ||
+        Number(receiptData.deliveryFee || 0) > 0 ||
+        receiptData.orderType?.toLowerCase().includes('delivery')
+    );
     const hasGstBifurcation = Boolean(
       cleanGst &&
         ((receiptData.cgst ?? 0) > 0 || (receiptData.sgst ?? 0) > 0 || (isHomeDelivery && Number(receiptData.deliveryGstAmount || 0) > 0))
@@ -172,8 +176,8 @@ export class OrderWhatsAppService {
           lines.push(`Delivery IGST (${receiptData.deliveryGstPercentage ?? 18}%): ₹${deliveryGst.toFixed(2)}`);
         } else {
           const halfPct = (receiptData.deliveryGstPercentage ?? 18) / 2;
-          const delCgst = Number(receiptData.deliveryCgstAmount || (deliveryGst / 2));
-          const delSgst = Number(receiptData.deliverySgstAmount || (deliveryGst - delCgst));
+          const delCgst = Number(receiptData.deliveryCgstAmount || (deliveryGst / 2).toFixed(2));
+          const delSgst = Number(receiptData.deliverySgstAmount || (deliveryGst - delCgst).toFixed(2));
           lines.push(`Delivery CGST (${halfPct}%): ₹${delCgst.toFixed(2)}`);
           lines.push(`Delivery SGST (${halfPct}%): ₹${delSgst.toFixed(2)}`);
         }

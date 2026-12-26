@@ -58,17 +58,18 @@ export function useOrderPayment() {
         const placed = res?.data || res;
         const placedId = placed?.id || placed?.orderId;
         setActiveOrderState(placed);
-        await clearCart();
         try {
           sessionStorage.removeItem('menza_order_remarks');
         } catch {}
-        showToast(`Order #${placedId || ''} placed successfully!`, 'success');
         navigate(placedId ? `/track/${placedId}` : '/orders', { replace: true });
+        showToast(`Order #${placedId || ''} placed successfully!`, 'success');
+        void clearCart();
         return;
       }
 
       // Branch 2: Online Payment (Razorpay preferred if configured, else Cashfree JS SDK)
       if (hasRazorpay) {
+        // Initiate Razorpay order first — do NOT create a food order until payment is verified PAID.
         const rzpInit = await api.initiateRazorpayCheckout({
           restaurantId,
           amount: grandTotal,
@@ -80,13 +81,16 @@ export function useOrderPayment() {
         const rzpOrderId = rzpInit?.orderId || rzpInit?.data?.orderId || rzpInit?.razorpayOrderId;
         const rzpKey = rzpInit?.key || rzpInit?.keyId || razorpayKeyId;
         if (!rzpOrderId || !rzpKey) {
-          throw new Error('Online payment gateway is currently unavailable. Please pay at counter.');
+          throw new Error('Online payment gateway is currently unavailable. Please try again later.');
         }
 
         try {
           localStorage.setItem(
             `pending_rzp_order_${rzpOrderId}`,
-            JSON.stringify({ razorpayOrderId: rzpOrderId, orderPayload })
+            JSON.stringify({
+              razorpayOrderId: rzpOrderId,
+              orderPayload: { ...orderPayload, paymentMode: 'RAZORPAY' },
+            })
           );
         } catch {}
 
@@ -117,19 +121,28 @@ export function useOrderPayment() {
           razorpayPaymentId: rzpRes.razorpay_payment_id,
           razorpayAccountId: rzpInit?.razorpayAccountId || undefined,
         });
+        const finalOrder = placed?.data || placed;
         try {
           localStorage.removeItem(`pending_rzp_order_${rzpOrderId}`);
         } catch {}
 
-        const finalOrder = placed?.data || placed;
         const placedId = finalOrder?.id || finalOrder?.orderId;
-        setActiveOrderState(finalOrder);
-        await clearCart();
+        setActiveOrderState({
+          ...finalOrder,
+          paymentMode: finalOrder?.paymentMode || 'RAZORPAY',
+          paymentStatus: 'Paid',
+        });
         try {
           sessionStorage.removeItem('menza_order_remarks');
         } catch {}
-        showToast(`Payment verified! Order #${placedId || ''} sent to kitchen.`, 'success');
         navigate(placedId ? `/track/${placedId}` : '/orders', { replace: true });
+        showToast(
+          orderTypeId === 1
+            ? `Payment verified! Order #${placedId || ''} placed and awaiting restaurant confirmation.`
+            : `Payment verified! Order #${placedId || ''} sent to kitchen.`,
+          'success'
+        );
+        void clearCart();
         return;
       }
 

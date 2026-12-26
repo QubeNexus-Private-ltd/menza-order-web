@@ -61,18 +61,21 @@ export interface StorePaymentCapabilities {
   isRazorpayOAuthConnected: boolean;
   razorpayAccountId: string | null;
   hasGateway: boolean;
+  onlinePaymentUnavailableReason?: string | null;
 }
 
 /**
  * Resolves allowed payment options dynamically from store config & order mode.
- * Prioritizes direct-to-restaurant Razorpay OAuth checkout when connected.
+ * In Direct B2B SaaS mode, strictly gates online checkout on the store's connected
+ * Razorpay OAuth account so customer funds settle directly to the restaurant.
  */
 export function resolveStorePaymentCapabilities(
   catalog: any,
   storeOperatingStatus: any,
   gatewayConfig: any,
   orderTypeId: number,
-  isTableOrder: boolean
+  isTableOrder: boolean,
+  directSaasMode: boolean = true
 ): StorePaymentCapabilities {
   const isDelivery = !isTableOrder && orderTypeId === 3;
   const isSelfPickup = !isTableOrder && orderTypeId === 2;
@@ -82,21 +85,29 @@ export function resolveStorePaymentCapabilities(
     catalog?.isRazorpayOAuthConnected ||
       (catalog?.razorpayAccountId && catalog?.razorpayKeyId)
   );
-  const hasRazorpay = Boolean(
-    isRazorpayOAuthConnected ||
-      catalog?.isRazorpayEnabled ||
-      catalog?.razorpay ||
-      catalog?.razorpayKeyId ||
-      gatewayConfig?.isRazorpay
-  );
-  const hasCashfree = Boolean(gatewayConfig?.isCashfree ?? true);
+  const hasRazorpay = directSaasMode
+    ? isRazorpayOAuthConnected
+    : Boolean(
+        isRazorpayOAuthConnected ||
+          catalog?.isRazorpayEnabled ||
+          catalog?.razorpay ||
+          catalog?.razorpayKeyId ||
+          gatewayConfig?.isRazorpay
+      );
+  const hasCashfree = directSaasMode ? false : Boolean(gatewayConfig?.isCashfree ?? true);
   const hasGateway = hasRazorpay || hasCashfree;
 
   // Business policy:
   // - Home Delivery (3) & Self-Pickup (2): Pay Online ONLY.
-  // - Dine-In (1 / table order) & Counter (4): Pay at Counter ONLY (settled directly with restaurant).
-  const allowOnlinePayment = isOnlinePrepaidMode ? Boolean(hasGateway || hasUpi) : false;
+  // - Dine-In (1 / table order) & Counter (4): Pay Online via Razorpay (when connected) alongside Pay at Counter.
+  const allowOnlinePayment = directSaasMode
+    ? isRazorpayOAuthConnected
+    : Boolean(hasGateway || hasUpi);
   const allowPayAtCounterOrCod = !isOnlinePrepaidMode;
+  const onlinePaymentUnavailableReason =
+    isOnlinePrepaidMode && !allowOnlinePayment
+      ? 'This restaurant has not connected online payments yet. Please choose Dine-In / Counter ordering or contact the restaurant.'
+      : null;
 
   return {
     allowOnlinePayment,
@@ -107,5 +118,6 @@ export function resolveStorePaymentCapabilities(
     isRazorpayOAuthConnected,
     razorpayAccountId: catalog?.razorpayAccountId || null,
     hasGateway,
+    onlinePaymentUnavailableReason,
   };
 }
