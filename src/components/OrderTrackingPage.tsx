@@ -643,9 +643,44 @@ export default function OrderTrackingPage({
     handleCopyLink();
   };
 
+  const [showCancelForm, setShowCancelForm] = useState(false);
+  const [cancelPhone, setCancelPhone] = useState('');
+  const [cancelReason, setCancelReason] = useState('');
+  const [isCancelling, setIsCancelling] = useState(false);
+
   const handlePrint = () => {
     if (typeof window !== 'undefined') {
       window.print();
+    }
+  };
+
+  const handleCancelOrder = async () => {
+    if (!cleanOrderId || isCancelling) return;
+    const effectivePhone =
+      cancelPhone.trim() ||
+      String(activeOrderData.customerPhone || activeOrderData.mobileNumber || '').trim();
+    if (!effectivePhone) {
+      showToast('Please enter the mobile number used for this order.');
+      return;
+    }
+    setIsCancelling(true);
+    try {
+      const res = await (api as any).cancelPublicOrder(cleanOrderId, {
+        phone: effectivePhone,
+        reason: cancelReason.trim() || undefined,
+      });
+      setShowCancelForm(false);
+      setCancelReason('');
+      showToast(res?.message || 'Your order has been cancelled.');
+      await loadOrder(true);
+    } catch (err: any) {
+      const msg =
+        err?.response?.data?.message ||
+        err?.message ||
+        'Could not cancel this order. Please contact the restaurant.';
+      showToast(msg);
+    } finally {
+      setIsCancelling(false);
     }
   };
 
@@ -1538,6 +1573,72 @@ export default function OrderTrackingPage({
                       <p className="text-xs sm:text-[13px] text-[#3F4A42] leading-relaxed max-w-md">
                         {statusSubtitle}
                       </p>
+                      {refundStatusLabel && (
+                        <p className="text-[11px] font-semibold text-[#52525B] bg-white/80 border border-[#E5E7EB] rounded-xl px-3 py-1.5 inline-block mt-1">
+                          {payStatusUpper === 'REFUNDED'
+                            ? 'Your full refund has been processed to the original payment source (5–7 business days to reflect).'
+                            : payStatusUpper === 'PARTIALLY_REFUNDED' || payStatusUpper === 'PARTIALLYREFUNDED'
+                            ? 'A partial refund has been processed to your original payment source (5–7 business days to reflect).'
+                            : 'Your refund is being processed back to your original payment source (typically 5–7 business days).'}
+                        </p>
+                      )}
+                      {currentStage === 0 && !isCancelled && String(cleanOrderId || '') !== '1048' && (
+                        <div className="pt-1">
+                          {!showCancelForm ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCancelPhone(
+                                  String(activeOrderData.customerPhone || activeOrderData.mobileNumber || '')
+                                );
+                                setShowCancelForm(true);
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white/90 hover:bg-red-50 px-3 py-1.5 text-[11px] font-bold text-red-700 transition-colors"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              <span>Cancel Order</span>
+                            </button>
+                          ) : (
+                            <div className="mt-1 rounded-2xl border border-red-200 bg-white/95 p-3 space-y-2 max-w-sm">
+                              <div className="text-[11px] font-bold text-red-700">
+                                Cancel before kitchen accepts?
+                              </div>
+                              <input
+                                type="tel"
+                                value={cancelPhone}
+                                onChange={(e) => setCancelPhone(e.target.value)}
+                                placeholder="Order mobile number"
+                                className="w-full rounded-lg border border-[#E5E7EB] px-2.5 py-1.5 text-xs text-[#18181B]"
+                              />
+                              <input
+                                type="text"
+                                value={cancelReason}
+                                onChange={(e) => setCancelReason(e.target.value)}
+                                placeholder="Reason (optional)"
+                                className="w-full rounded-lg border border-[#E5E7EB] px-2.5 py-1.5 text-xs text-[#18181B]"
+                              />
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isCancelling}
+                                  onClick={handleCancelOrder}
+                                  className="rounded-lg bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 text-[11px] font-bold disabled:opacity-60"
+                                >
+                                  {isCancelling ? 'Cancelling...' : 'Confirm Cancel'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isCancelling}
+                                  onClick={() => setShowCancelForm(false)}
+                                  className="rounded-lg border border-[#E5E7EB] px-3 py-1.5 text-[11px] font-semibold text-[#52525B]"
+                                >
+                                  Keep Order
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {/* Clean Vector Cafe & Rider Illustration */}
