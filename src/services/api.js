@@ -6252,6 +6252,14 @@ export const submitOrderReview = async (orderId, payload) => {
   return res?.data;
 };
 
+export const cancelPublicOrder = async (orderId, { phone = '', reason = '' } = {}) => {
+  const res = await api.post(`/api/public/store/order/${orderId}/cancel`, {
+    phone: phone || undefined,
+    reason: reason || undefined,
+  });
+  return res?.data;
+};
+
 export const getRestaurantReviews = async (restaurantId, { minRating = null, page = 1, pageSize = 10 } = {}) => {
   if (!restaurantId) return null;
   const params = new URLSearchParams();
